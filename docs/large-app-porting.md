@@ -205,6 +205,23 @@ remain work. General workspace files/process streams and a future fixed Code-OSS
 port retain the sequence above; there is no workbench or extension-host adapter
 in this increment.
 
+## Fourth increment: measured editor resources and Worker exit
+
+[Resource results and termination diagnosis](monaco-resources.md) record a
+separate 500-line Monaco workload with deferred TypeScript diagnostics, native
+typing and 30 editor replacements. It exposed idle dedicated Workers remaining
+blocked after `terminate()`. The runtime now wakes their existing control channel;
+five native lifetime cases pass while retaining JS wrappers, and all four
+measured app processes keep two active workers after replacements and zero after
+explicit disposal. Original Monaco API/native Hangul tests still pass on all
+three paths.
+
+This establishes selected thread reclamation, not a memory budget: post-cycle
+PSS remains about 771 MiB, and typing CPU about 39% of one logical core. Allocator
+retention and JS/TypeScript costs require further attribution and optimization.
+Workspace services, full editor semantics and Code-OSS remain outstanding;
+the transport policy and direct in-process design are unchanged.
+
 ## Primary references
 
 - [VS Code extension hosts](https://code.visualstudio.com/api/advanced-topics/extension-host)

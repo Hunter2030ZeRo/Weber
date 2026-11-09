@@ -1,0 +1,89 @@
+diff --git a/components/script/dom/workers/worker.rs b/components/script/dom/workers/worker.rs
+index cbeb7135c..299d639a8 100644
+--- a/components/script/dom/workers/worker.rs
++++ b/components/script/dom/workers/worker.rs
+@@ -34,7 +34,7 @@ use crate::dom::bindings::root::DomRoot;
+ use crate::dom::bindings::structuredclone;
+ use crate::dom::bindings::trace::{CustomTraceable, RootedTraceableBox};
+ use crate::dom::dedicatedworkerglobalscope::{
+-    DedicatedWorkerGlobalScope, DedicatedWorkerScriptMsg,
++    DedicatedWorkerControlMsg, DedicatedWorkerGlobalScope, DedicatedWorkerScriptMsg,
+ };
+ use crate::dom::eventtarget::EventTarget;
+ use crate::dom::globalscope::GlobalScope;
+@@ -57,6 +57,8 @@ pub(crate) struct Worker {
+     /// Sender to the Receiver associated with the DedicatedWorkerGlobalScope
+     /// this Worker created.
+     sender: Sender<DedicatedWorkerScriptMsg>,
++    /// Wake the event loop even when no JavaScript is running to interrupt.
++    control_sender: Sender<DedicatedWorkerControlMsg>,
+     #[conditional_malloc_size_of]
+     closing: Arc<AtomicBool>,
+     terminated: Cell<bool>,
+@@ -66,10 +68,15 @@ pub(crate) struct Worker {
+ }
+ 
+ impl Worker {
+-    fn new_inherited(sender: Sender<DedicatedWorkerScriptMsg>, closing: Arc<AtomicBool>) -> Worker {
++    fn new_inherited(
++        sender: Sender<DedicatedWorkerScriptMsg>,
++        control_sender: Sender<DedicatedWorkerControlMsg>,
++        closing: Arc<AtomicBool>,
++    ) -> Worker {
+         Worker {
+             eventtarget: EventTarget::new_inherited(),
+             sender,
++            control_sender,
+             closing,
+             terminated: Cell::new(false),
+             context_for_interrupt: Default::default(),
+@@ -81,11 +88,12 @@ impl Worker {
+         global: &GlobalScope,
+         proto: Option<HandleObject>,
+         sender: Sender<DedicatedWorkerScriptMsg>,
++        control_sender: Sender<DedicatedWorkerControlMsg>,
+         closing: Arc<AtomicBool>,
+     ) -> DomRoot<Worker> {
+         reflect_dom_object_with_proto(
+             cx,
+-            Box::new(Worker::new_inherited(sender, closing)),
++            Box::new(Worker::new_inherited(sender, control_sender, closing)),
+             global,
+             proto,
+         )
+@@ -191,8 +199,16 @@ impl WorkerMethods<crate::DomTypeHolder> for Worker {
+         };
+ 
+         let (sender, receiver) = unbounded();
++        let (control_sender, control_receiver) = unbounded();
+         let closing = Arc::new(AtomicBool::new(false));
+-        let worker = Worker::new(cx, global, proto, sender.clone(), closing.clone());
++        let worker = Worker::new(
++            cx,
++            global,
++            proto,
++            sender.clone(),
++            control_sender.clone(),
++            closing.clone(),
++        );
+         let worker_ref = Trusted::new(&*worker);
+ 
+         let worker_load_origin = WorkerScriptLoadOrigin {
+@@ -258,7 +274,6 @@ impl WorkerMethods<crate::DomTypeHolder> for Worker {
+             .map(|worker| worker.animation_frame_provider_supported_flag())
+             .unwrap_or_else(|| Arc::new(AtomicBool::new(init.animation_frame_provider_supported)));
+ 
+-        let (control_sender, control_receiver) = unbounded();
+         let (context_sender, context_receiver) = unbounded();
+ 
+         let event_loop_sender = global
+@@ -341,6 +356,9 @@ impl WorkerMethods<crate::DomTypeHolder> for Worker {
+         self.terminated.set(true);
+ 
+         // Step 3
++        // An interrupt only aborts executing JS. Wake a worker blocked in its
++        // event-loop select as well, without waiting for GC or global teardown.
++        let _ = self.control_sender.send(DedicatedWorkerControlMsg::Exit);
+         if let Some(cx) = self.context_for_interrupt.borrow().as_ref() {
+             cx.request_interrupt_callback()
+         }

@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { readFile, writeFile, mkdir, cp, rm } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { command } from '../sdk/project.mjs';
+const project = resolve('compatibility/monaco-performance'), output = resolve('artifacts/monaco-resource');
+assert.equal(JSON.parse(await readFile(join(project, 'node_modules/monaco-editor/package.json'))).version, '0.57.0');
+await command('npm', ['run', 'build'], { cwd: project });
+const application = join(output, 'application');
+await rm(application, { recursive: true, force: true }); await mkdir(application, { recursive: true });
+await cp(join(project, 'dist'), application, { recursive: true });
+const files = ['package.json', 'package-lock.json', 'weber.json', 'vite.config.mjs', 'src/main.ts'];
+const sources = Object.fromEntries(await Promise.all(files.map(async file => [file, createHash('sha256').update(await readFile(join(project, file))).digest('hex')])));
+await writeFile(join(output, 'workflow.json'), JSON.stringify({ passed: true, version: '0.57.0', application, sources }, null, 2));
+console.log('Separate Monaco performance workload built; acceptance fixture unchanged.');

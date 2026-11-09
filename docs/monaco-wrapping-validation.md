@@ -3,6 +3,11 @@
 Linux x64 source increment, 2026-11-09. Final native regressions: **all seven suites passed**, strict exits 0.
 This is a real Monaco workload in Weber/Servo, not a VS Code or Electron port.
 
+This records the initial compatibility increment. Subsequent
+[resource measurements and Worker termination fix](monaco-resources.md) use a
+separate workload and newer runtime; its measurements do not replace the
+historical build identities below.
+
 ## Implemented
 
 `servo-overflow-wrap.patch` adds emergency line breaking to Servo's existing
