@@ -1,4 +1,4 @@
-//! Return unused glibc pages after window teardown, away from the UI thread.
+//! Return unused glibc pages after window/worker teardown, away from the UI thread.
 //! This does not collect JS, discard live DOM state or disable graphics caches.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod platform {
@@ -67,7 +67,7 @@ mod platform {
         }
     }
     // Coalesce close bursts. Reclaim after 750ms quiet, or at most 2s of continued
-    // requests. No thread/timer exists until the first non-final window close.
+    // requests. No thread/timer exists until a window/worker release requests it.
     fn debounce(receiver: &Receiver<()>) -> bool {
         let limit = Instant::now() + Duration::from_secs(2);
         loop {

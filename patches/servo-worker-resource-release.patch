@@ -1,0 +1,66 @@
+diff --git a/components/script/dom/workers/dedicatedworkerglobalscope.rs b/components/script/dom/workers/dedicatedworkerglobalscope.rs
+--- a/components/script/dom/workers/dedicatedworkerglobalscope.rs
++++ b/components/script/dom/workers/dedicatedworkerglobalscope.rs
+@@ -13,6 +13,7 @@
+ use crossbeam_channel::{Receiver, Sender, unbounded};
+ use devtools_traits::DevtoolScriptControlMsg;
+ use dom_struct::dom_struct;
++use embedder_traits::EmbedderMsg;
+ use fonts::FontContext;
+ use js::context::JSContext;
+ use js::jsapi::{Heap, JSObject};
+@@ -640,8 +641,13 @@
+                 }
+ 
+                 // Drop worker rAF state before destroying the JS runtime.
++                let embedder_chan = global_scope.script_to_embedder_chan().clone();
+                 global.clear_animation_frame_callbacks_and_unregister();
+                 scope.clear_js_runtime();
++                // The DOM global can no longer be accessed after runtime teardown.
++                // Notify through the cloned channel only, so the embedder may
++                // coalesce reclamation of already-free native allocator pages.
++                let _ = embedder_chan.send(EmbedderMsg::DedicatedWorkerRuntimeReleased(webview_id));
+             })
+             .expect("Thread spawning failed")
+     }
+diff --git a/components/servo/servo.rs b/components/servo/servo.rs
+--- a/components/servo/servo.rs
++++ b/components/servo/servo.rs
+@@ -488,6 +488,11 @@
+ 
+     fn handle_embedder_message(&self, message: EmbedderMsg) {
+         match message {
++            EmbedderMsg::DedicatedWorkerRuntimeReleased(webview_id) => {
++                if let Some(webview) = self.get_webview_handle(webview_id) {
++                    webview.delegate().notify_worker_runtime_released(webview);
++                }
++            },
+             EmbedderMsg::WeberHostBytes(webview_id, payload, sender) => {
+                 let reply = self.get_webview_handle(webview_id).and_then(|webview| {
+                     webview.delegate().weber_host_bytes(
+diff --git a/components/servo/webview_delegate.rs b/components/servo/webview_delegate.rs
+--- a/components/servo/webview_delegate.rs
++++ b/components/servo/webview_delegate.rs
+@@ -919,6 +919,10 @@
+ /// instance. A [`WebView`]'s delegate needs to be set at the time of creation using
+ /// [`WebViewBuilder::delegate`].
+ pub trait WebViewDelegate {
++    /// A dedicated worker associated with this view has released its JS runtime.
++    /// This notification does not imply JS collection in the owning document.
++    fn notify_worker_runtime_released(&self, _webview: WebView) {}
++
+     /// Painted caret geometry in WebView device pixels, including scroll and CSS transforms.
+     fn notify_ime_cursor_rect(&self, _webview: WebView, _rect: DeviceIntRect) {}
+ 
+diff --git a/components/shared/embedder/lib.rs b/components/shared/embedder/lib.rs
+--- a/components/shared/embedder/lib.rs
++++ b/components/shared/embedder/lib.rs
+@@ -507,6 +507,8 @@
+ /// Messages towards the embedder.
+ #[derive(Deserialize, IntoStaticStr, Serialize)]
+ pub enum EmbedderMsg {
++    /// A dedicated worker has released its JS runtime and owned worker infrastructure.
++    DedicatedWorkerRuntimeReleased(WebViewId),
+     /// A status message to be displayed by the browser chrome.
+     Status(WebViewId, Option<String>),
+     /// Alerts the embedder that the current page has changed its title.

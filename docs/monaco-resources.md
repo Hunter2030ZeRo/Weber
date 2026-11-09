@@ -6,6 +6,11 @@ now wakes their existing control receiver as well as interrupting executing JS.
 The native lifetime regressions pass. **Memory and typing CPU still need work**;
 passing this measurement harness is not approval against a RAM or CPU budget.
 
+This records the `b926d67` increment. The subsequent
+[Worker memory reclamation report](worker-memory-reclamation.md) measures the
+default policy that now also runs after Worker runtime release. Its same-binary
+comparison is separate from the historical measurements below.
+
 ## Reproduction and fix
 
 The first complete performance trial retained **30 additional OS worker

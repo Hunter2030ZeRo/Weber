@@ -9,10 +9,13 @@ import { fingerprint } from './source-fingerprint.mjs';
 assert.ok(process.env.WEBER_TEST_DISPLAY?.startsWith('isolated GNOME'));
 assert.ok(!process.env.DBUS_SESSION_BUS_ADDRESS?.includes('/run/user/'));
 assert.ok(!process.env.WEBER_MEMORY_PROFILE && !process.env.WEBER_FRAME_PROFILE, 'Disable intrusive engine reporting');
+assert.ok(!process.env.LD_PRELOAD, 'Measure the normal allocator/runtime path');
+const prefix = process.env.WEBER_REPORT_PREFIX ?? '';
+assert.match(prefix, /^[a-z0-9-]*$/);
 const trials = Number(process.argv.find(arg => arg.startsWith('--trials='))?.slice(9) ?? 4);
 assert.ok(Number.isInteger(trials) && trials >= 1 && trials <= 12);
 assert.ok(process.argv.slice(2).every(arg => arg === `--trials=${trials}`));
-const directory = 'artifacts/monaco-resource', output = join(directory, 'native.json');
+const directory = 'artifacts/monaco-resource', output = join(directory, prefix + 'native.json');
 const fixture = JSON.parse(await readFile(join(directory, 'workflow.json')));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 for (const [file, digest] of Object.entries(fixture.sources)) assert.equal(hash(await readFile(join('compatibility/monaco-performance', file))), digest, file);
@@ -24,12 +27,13 @@ assert.equal(build.sourceHash, (await fingerprint()).sourceHash, 'Rebuild after 
 assert.equal(build.profile, 'release'); assert.equal(build.uiEngine, 'spidermonkey'); assert.equal(build.aotAvailable, false);
 const hz = Number((await execute('getconf', ['CLK_TCK'])).stdout.trim()); assert.ok(hz > 0);
 const report = { passed: false, build, executableSha256: hash(await readFile(binary)), fixture, manifest,
+  reclaimEnabled: process.env.WEBER_RECLAIM !== '0',
   display: process.env.WEBER_TEST_DISPLAY, clockTicksPerSecond: hz,
   hardware: { cpu: (await readFile('/proc/cpuinfo', 'utf8')).match(/^model name\s+: (.*)$/m)?.[1],
     kernel: (await execute('uname', ['-srmo'])).stdout.trim() }, trials: [],
   method: {
     startup: 'One unscored launch, then fresh scored processes. Warm filesystem; packaged 500-line plaintext editor, native first presentation after two rAFs. TypeScript Worker is requested separately by OS F7. No cold-cache, network or optical scanout claim.',
-    resources: 'Six-second windows, 250ms sampling, after two-second settling. /proc smaps_rollup PSS/RSS/private/anon/file and process utime+stime (all threads), one logical core =100%. No forced GC, allocator change or engine memory reporter. Sampling controller, private compositor, Fcitx and external GPU allocations excluded.',
+    resources: 'Six-second windows, 250ms sampling, after two-second settling. /proc smaps_rollup PSS/RSS/private/anon/file and process utime+stime (all threads), one logical core =100%. Default host reclamation unless WEBER_RECLAIM=0; no forced GC, allocator replacement or engine memory reporter. Sampling controller, private compositor, Fcitx and external GPU allocations excluded.',
     processTree: 'Assert no descendant processes across all application threads; native workers are application threads. Fail instead of silently omitting an unexpected child or unreadable process counters.',
     typing: '80 OS keycode A presses, approximately 14 characters/sec, focused actual editor, every model update acknowledged and followed by native presentation. Trusted native input to next distinct post-ack present is a proxy; not input-to-visible-pixel latency. Per-change telemetry adds work.',
     lifetime: '30 dispose/recreate cycles, model count checked each cycle, then explicit editor/model disposal and Worker termination. Monaco module/global registries stay loaded; no claim that editor disposal alone terminates shared workers, and no whole-app leak proof.',
@@ -83,7 +87,7 @@ let keys;
 try {
   keys = await NativeKeys.open();
   for (let index = -1; index < trials; index++) {
-    const app = await launch({ binary, application: fixture.application, engine: 'web', name: `monaco-resource/trial-${index + 1}` }); keys.app = app;
+    const app = await launch({ binary, application: fixture.application, engine: 'web', name: `monaco-resource/${prefix}trial-${index + 1}` }); keys.app = app;
     const trial = { index, scored: index >= 0, trace: app.path, phases: [] }; report.trials.push(trial); await save();
     try {
       const ready = await app.waitEvent(e => e.data.stage === 'ready', 'plain Monaco editor ready', 60000);

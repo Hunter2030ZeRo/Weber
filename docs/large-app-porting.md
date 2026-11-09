@@ -222,6 +222,21 @@ retention and JS/TypeScript costs require further attribution and optimization.
 Workspace services, full editor semantics and Code-OSS remain outstanding;
 the transport policy and direct in-process design are unchanged.
 
+## Fifth increment: reclaim free pages after Worker teardown
+
+[Worker memory reclamation](worker-memory-reclamation.md) connects a native
+runtime-release notification to the existing coalesced Linux/glibc reclaimer.
+Four interleaved fresh processes per variant, with the same executable and
+unchanged Monaco UI, reduce median settled PSS from 768.91 to 604.25 MiB after
+typing/replacements and from 565.85 to 354.28 MiB after explicit disposal.
+Worker lifetime, busy-worker owner closure, native typing during reclamation,
+and original Monaco API/Hangul regressions pass. The report separates the
+diagnostic attribution experiment from default-path measurements.
+
+Typing CPU remains about 39% of one logical core in this TypeScript workload;
+live-language-service costs, main JS/cache behavior, longer endurance and
+workspace services remain work. This adds no JS API or native bulk transport.
+
 ## Primary references
 
 - [VS Code extension hosts](https://code.visualstudio.com/api/advanced-topics/extension-host)

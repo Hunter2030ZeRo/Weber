@@ -225,6 +225,7 @@ memory or startup advantage over Electron or native GUI frameworks is claimed.
 | Text geometry and browser storage | [Implementation, native results and remaining failure](docs/range-storage-validation.md) |
 | Actual Monaco and wrapping | [Pinned editor, native Hangul/worker tests and reproduction](docs/monaco-wrapping-validation.md) |
 | Monaco resources | [Actual resource measurements and Worker termination fix](docs/monaco-resources.md) |
+| Worker memory reclamation | [Same-binary teardown memory comparison and policy](docs/worker-memory-reclamation.md) |
 | Process and data transport | [Direct calls, shared memory/file mappings and control pipes](docs/transport-policy.md) |
 | Window activation | [Wayland tokens, focus and lifetime checks](docs/window-activation.md) |
 | Performance | [Executable residency](docs/executable-residency.md) · [Font lifetimes](docs/font-lifetime-optimization.md) · [Window resource lifetimes](docs/window-resource-optimization.md) · [Document transfers](docs/native-transfer-optimization.md) · [General CPU](docs/jit-cpu-analysis.md) · [Input CPU](docs/editing-cpu-analysis.md) |

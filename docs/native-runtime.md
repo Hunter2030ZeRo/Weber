@@ -86,21 +86,30 @@ A per-launch native capability is injected into packaged/development HTML;
 missing/invalid capabilities are rejected. This is trusted native application
 code, not an untrusted-web-page sandbox.
 
-## Memory after window teardown
+## Memory after window and Worker teardown
 
-On Linux/glibc the host lazily starts a single housekeeping worker after the
-first non-final window close. Close bursts are coalesced (one pending signal),
+On Linux/glibc the host lazily starts a single housekeeping worker after a
+non-final window close or a dedicated Worker runtime release. Release bursts are coalesced (one pending signal),
 then `malloc_trim(0)` returns already-free allocator pages after 750ms quiet or
-at most 2s of continued close requests. It does not force JavaScript collection,
+at most 2s of continued requests. It does not force JavaScript collection,
 destroy live DOMs or disable graphics/font caches. No worker/timer is created
-for the initial single-window application. Teardown cancels pending work and
+before the first resource-release request. Teardown cancels pending work and
 joins the worker. Telemetry records release attempts and duration.
+
+Servo notifies the host after clearing a dedicated Worker's runtime and owned
+worker infrastructure. The WebView delegate sets one pending bit, consumed by
+the ordinary native command drain, without another native wakeup or an app-facing
+JS capability. The notification retains only the existing native channel across
+runtime teardown; it does not access the destroyed DOM global. Other resources
+and the owning document's JS heap can remain live after this notification.
 
 `WEBER_RECLAIM=0` disables this policy for controlled comparisons. Other platform
 targets currently use a no-op policy; they need their own resource validation.
 Moving work off the UI thread does not eliminate allocator-lock contention, so
 the validation record includes window-creation timing and worker duration, not
 a claim that all input latency or frame-time effects have been measured.
+See the [Worker reclamation comparison](worker-memory-reclamation.md) for the
+same-binary memory results and the selected native typing/trim overlap screen.
 
 ## Bun event subscriptions
 

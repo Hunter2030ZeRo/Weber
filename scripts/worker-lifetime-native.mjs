@@ -19,6 +19,11 @@ window.addEventListener('error',e=>report({stage:'failure',message:e.message}));
 window.addEventListener('unhandledrejection',e=>report({stage:'failure',message:String(e.reason)}));
 window.addEventListener('keydown',async e=>{
  if(e.key==='F12'){location.href='weber://close';return;}
+ if(e.key==='F8'){
+  const worker=new Worker('/worker.js?mode=busy');retained.push(worker);
+  await new Promise(resolve=>worker.onmessage=resolve);
+  report({stage:'worker-owner-close-ready'});return;
+ }
  if(e.key!=='F7')return;
  e.preventDefault();if(busy)throw Error('Overlapping worker cases');busy=true;
  const mode=${JSON.stringify(cases)}[next++];if(!mode)throw Error('Unexpected worker case');
@@ -43,6 +48,7 @@ const server = createServer((request, response) => {
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const report = { passed: false, build, cases: [], display: process.env.WEBER_TEST_DISPLAY,
+  reclaimEnabled: process.env.WEBER_RECLAIM !== '0',
   scope: 'Three workers each: idle, executing an infinite JS loop, termination immediately after construction, self-close then terminate, and a parent owning an idle child. Retain every JS Worker wrapper, repeat terminate and postMessage after termination, require actual OS worker threads to exit without GC. HTTP native window; not all worker fetch failures, module teardown or lifetime conformance.' };
 let app, keys;
 async function workers() {
@@ -60,6 +66,7 @@ try {
   report.trace = app.path; keys = await NativeKeys.open(); keys.app = app;
   await app.waitEvent(e => e.data.stage === 'ready', 'worker fixture ready'); await keys.activate();
   const baseline = await workers(); assert.equal(baseline.length, 0);
+  assert.ok(!(await app.events()).some(e => e.data.stage === 'memory-reclaim'), 'No reclamation before resource release');
   for (const [index, mode] of cases.entries()) {
     await keys.key(65);
     const result = await app.waitEvent(e => e.data.stage === 'worker-case-done' && e.data.mode === mode, mode + ' termination', 15000);
@@ -70,9 +77,23 @@ try {
     assert.equal((await workers()).length, 0);
     report.cases.push({ ...result.data, remainingWorkers: await workers(), observedReclaimMs: performance.now() - start });
   }
+  await waitFor(async () => (await app.events()).filter(e => e.data.stage === 'worker-runtime-released').length >= 18,
+    'all runtime releases reach the embedder');
+  if (process.env.WEBER_RECLAIM !== '0') {
+    await app.waitEvent(e => e.data.stage === 'memory-reclaim', 'coalesced worker reclamation');
+  }
+  const events = await app.events();
+  report.runtimeReleases = events.filter(e => e.data.stage === 'worker-runtime-released').length;
+  assert.equal(report.runtimeReleases, 18, 'Every worker, including nested children, releases its runtime');
+  report.reclaims = events.filter(e => e.data.stage === 'memory-reclaim').map(e => e.data);
+  if (process.env.WEBER_RECLAIM === '0') assert.equal(report.reclaims.length, 0);
+  await keys.key(66);
+  await app.waitEvent(e => e.data.stage === 'worker-owner-close-ready', 'busy worker before owner closure');
+  assert.equal((await workers()).length, 1);
   await keys.key(88); assert.equal((await app.waitExit()).code, 0);
+  report.ownerCloseWithBusyWorker = true;
   assert.ok(!(await app.events()).some(e => e.data.stage === 'failure'));
-  report.passed = true; console.log('Worker lifetime: 5/5 native cases, no remaining worker threads with wrappers retained.');
+  report.passed = true; console.log('Worker lifetime: 5/5 native cases, runtime release/reclamation and owner closure with a busy worker passed.');
 } catch (error) { report.error = String(error); if (app?.child.exitCode === null) report.remainingWorkers = await workers(); throw error; }
 finally {
   await writeFile('artifacts/monaco-resource/worker-lifetime.json', JSON.stringify(report, null, 2));

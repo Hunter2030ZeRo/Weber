@@ -310,6 +310,14 @@ impl Delegate {
 }
 
 impl WebViewDelegate for Delegate {
+    fn notify_worker_runtime_released(&self, _: WebView) {
+        // Servo already delivers this callback on the UI thread. Coalesce in
+        // the normal command drain instead of sending another native wakeup.
+        self.control.borrow_mut().worker_reclaim_pending = true;
+        self.telemetry.emit(serde_json::json!({
+            "stage": "worker-runtime-released", "windowId": self.id
+        }));
+    }
     fn show_console_message(&self, _: WebView, level: servo::ConsoleLogLevel, message: String) {
         eprintln!("[Weber console {level:?}] {message}");
     }
@@ -850,6 +858,10 @@ impl App {
         }
     }
     fn commands(&mut self, event_loop: &ActiveEventLoop) {
+        let reclaim = std::mem::take(&mut self.control.borrow_mut().worker_reclaim_pending);
+        if reclaim && !self.running.is_empty() {
+            self.reclaimer.schedule();
+        }
         let commands = std::mem::take(&mut self.control.borrow_mut().commands);
         for command in commands {
             match command {

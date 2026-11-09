@@ -72,7 +72,7 @@ fn main() -> Result<()> {
         info["diagnosticsProtocol"] = 1.into();
         info["layoutPolicy"] = "serial-small-dom-v1".into();
         info["memoryReclaimPolicy"] = if cfg!(all(target_os = "linux", target_env = "gnu")) {
-            "glibc-window-close"
+            "glibc-window-worker-release"
         } else {
             "none"
         }
