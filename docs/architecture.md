@@ -63,7 +63,7 @@ APIs. The script/DOM implementation is coupled to SpiderMonkey bindings.
 
 ## Primary sources
 
-- [Pinned Servo minimal example](https://github.com/servo/servo/blob/aac43a3f31a259f04a574f5ec4e959c943ad7cc7/components/servo/examples/winit_minimal.rs)
+- [Pinned Servo minimal example](https://github.com/servo/servo/blob/4e136d8ef31b7c4748fbfac606ca463f3efd7537/components/servo/examples/winit_minimal.rs)
 - [Servo embedding overview](https://book.servo.org/embedding/overview.html)
 - [Static Hermes source](https://github.com/facebook/hermes/tree/static_h)
 - [Static Hermes discussion](https://github.com/facebook/hermes/discussions/1137)

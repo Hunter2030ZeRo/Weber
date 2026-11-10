@@ -1,17 +1,18 @@
+diff --git a/components/script/dom/window/window.rs b/components/script/dom/window/window.rs
 --- a/components/script/dom/window/window.rs
 +++ b/components/script/dom/window/window.rs
-@@ -26,8 +26,9 @@
+@@ -25,8 +25,9 @@
  use dom_struct::dom_struct;
  use embedder_traits::user_contents::UserScript;
  use embedder_traits::{
--    AlertResponse, ConfirmResponse, EmbedderMsg, PromptResponse, ScriptToEmbedderChan, WeberHostReply,
-+    AlertResponse, ConfirmResponse, EmbedderMsg, PromptResponse, ScriptToEmbedderChan,
+-    AlertResponse, ConfirmResponse, EmbedderMsg, LoadStatus, PromptResponse, ScriptToEmbedderChan, WeberHostReply,
++    AlertResponse, ConfirmResponse, EmbedderMsg, LoadStatus, PromptResponse, ScriptToEmbedderChan,
      SimpleDialogRequest, Theme, UntrustedNodeAddress, ViewportDetails, WebDriverLoadStatus,
 +    WeberHostReply,
  };
  use euclid::{Point2D, Rect, Scale, Size2D, Vector2D};
  use fonts::{
-@@ -110,7 +111,7 @@
+@@ -111,7 +112,7 @@
  use webrender_api::units::{DeviceIntSize, DevicePixel, LayoutPixel, LayoutPoint};
  
  use crate::dom::StatelessWorkletThreadPool;
@@ -20,17 +21,16 @@
  use crate::dom::bindings::codegen::Bindings::AnimationFrameProviderBinding::FrameRequestCallback;
  use crate::dom::bindings::codegen::Bindings::DocumentBinding::{
      DocumentMethods, DocumentReadyState, NamedPropertyValue,
-@@ -126,7 +127,8 @@
+@@ -127,7 +128,7 @@
  use crate::dom::bindings::codegen::Bindings::RequestBinding::{RequestInfo, RequestInit};
  use crate::dom::bindings::codegen::Bindings::VoidFunctionBinding::VoidFunction;
  use crate::dom::bindings::codegen::Bindings::WindowBinding::{
--    self, DeferredRequestInit, ScrollBehavior, WindowMethods, WindowPostMessageOptions, WeberDOMQuery,
-+    self, DeferredRequestInit, ScrollBehavior, WeberDOMBytes, WeberDOMQuery, WindowMethods,
-+    WindowPostMessageOptions,
+-    self, DeferredRequestInit, ScrollBehavior, ScrollToOptions, WindowMethods, WindowPostMessageOptions, WeberDOMQuery,
++    self, DeferredRequestInit, ScrollBehavior, ScrollToOptions, WeberDOMBytes, WeberDOMQuery, WindowMethods, WindowPostMessageOptions,
  };
  use crate::dom::bindings::codegen::UnionTypes::{
      RequestOrUSVString, TrustedScriptOrString, TrustedScriptOrStringOrFunction,
-@@ -1353,7 +1355,79 @@
+@@ -1414,7 +1415,79 @@
          }
      }
  
@@ -111,7 +111,7 @@
          let payload = String::from(payload);
          if payload.len() > 1_048_576 {
              return None;
-@@ -1361,21 +1435,35 @@
+@@ -1422,21 +1495,35 @@
          let (sender, receiver) =
              ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone())?;
          self.send_to_embedder(EmbedderMsg::WeberHostCall(
@@ -152,7 +152,7 @@
                  },
              }
          }
-@@ -1503,9 +1591,9 @@
+@@ -1569,9 +1656,9 @@
              let is_auxiliary = window_proxy.is_auxiliary();
  
              // https://html.spec.whatwg.org/multipage/#script-closable
@@ -165,7 +165,7 @@
  
              // TODO: rest of Step 3:
              // Is the incumbent settings object's responsible browsing context familiar with current?
-@@ -1955,8 +2043,8 @@
+@@ -2020,8 +2107,8 @@
                  iframe
                      .browsing_context_id()
                      .as_ref()
@@ -176,7 +176,7 @@
              })
              .and_then(|iframe| iframe.GetContentWindow())
      }
-@@ -2400,10 +2488,10 @@
+@@ -2465,10 +2552,10 @@
                      return true;
                  }
                  match type_ {
@@ -191,7 +191,7 @@
                          elem.get_name().as_ref() == Some(&self.name)
                      },
                      _ => false,
-@@ -2685,8 +2773,8 @@
+@@ -2767,8 +2854,8 @@
          // layouts (for queries and scrolling) are not blocked, as they do not display
          // anything and script expects the layout to be up-to-date after they run.
          let pipeline_id = self.pipeline_id();
@@ -202,7 +202,7 @@
          {
              debug!("Suppressing pre-load-event reflow pipeline {pipeline_id}");
              return Default::default();
-@@ -2715,8 +2803,8 @@
+@@ -2799,8 +2886,8 @@
              // If the viewport changed and viewport units were used, all nodes need
              // to be restyled, because we currently do not track which ones rely on
              // viewport units.
@@ -213,7 +213,7 @@
              {
                  document.dirty_all_nodes(cx.no_gc());
              }
-@@ -2766,10 +2854,10 @@
+@@ -2865,10 +2952,10 @@
              animations: document.animation_manager().sets(),
              animating_images: document.animation_manager().animating_images(),
              highlighted_dom_node: document.highlighted_dom_node().map(|node| node.to_opaque()),
@@ -228,7 +228,7 @@
              paint_timing_eligible: document.paint_timing_eligible(),
              paint_timing_info: document.paint_timing_info(),
              document_context,
-@@ -2839,8 +2927,8 @@
+@@ -2945,8 +3032,8 @@
          // See http://testthewebforward.org/docs/reftests.html
          // and https://web-platform-tests.org/writing-tests/crashtest.html
          if document.GetDocumentElement().is_some_and(|elem| {
@@ -239,7 +239,7 @@
          }) {
              return;
          }
-@@ -2853,8 +2941,8 @@
+@@ -2959,8 +3046,8 @@
              return;
          }
  
@@ -250,7 +250,7 @@
          {
              return;
          }
-@@ -3410,8 +3498,8 @@
+@@ -3561,8 +3648,8 @@
      ) {
          // We doesn't need to do anything if the following condition is fulfilled. Since there are no JS listener
          // to fire and we could reconstruct visual viewport from layout viewport in case JS access it.
@@ -261,7 +261,7 @@
          {
              return;
          }
-@@ -3749,8 +3837,8 @@
+@@ -3876,8 +3963,8 @@
              fonts.notify_font_face_rules_removed(&changed_web_fonts.removed_font_faces);
          }
  
@@ -272,7 +272,7 @@
          {
              // TODO: This should only dirty nodes that are rendered using any of the removed
              // web fonts!
-@@ -3874,8 +3962,8 @@
+@@ -4042,8 +4129,8 @@
      /// <https://html.spec.whatwg.org/multipage/#sticky-activation>
      pub(crate) fn has_sticky_activation(&self) -> bool {
          // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, W is said to have sticky activation.
@@ -282,8 +282,8 @@
 +            >= self.last_activation_timestamp.get()
      }
  
-     /// <https://html.spec.whatwg.org/multipage/#transient-activation>
-@@ -3883,10 +3971,9 @@
+     /// <https://html.spec.whatwg.org/multipage/#history-action-activation>
+@@ -4059,10 +4146,9 @@
          // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, and less than the last activation
          // > timestamp in W plus the transient activation duration, then W is said to have transient activation.
          let current_time = CrossProcessInstant::now();
@@ -297,7 +297,7 @@
      }
  
      pub(crate) fn consume_last_activation_timestamp(&self) {
-@@ -4247,10 +4334,10 @@
+@@ -4506,10 +4592,10 @@
      };
      matches!(
          type_,
@@ -312,9 +312,10 @@
      )
  }
  
+diff --git a/components/script_bindings/codegen/Bindings.conf b/components/script_bindings/codegen/Bindings.conf
 --- a/components/script_bindings/codegen/Bindings.conf
 +++ b/components/script_bindings/codegen/Bindings.conf
-@@ -1437,6 +1437,7 @@
+@@ -1459,6 +1459,7 @@
      'realm': ['CreateImageBitmap', 'CreateImageBitmap_', 'WebdriverCallback', 'GetOpener', 'Fetch'],
      'cx': [
          'WeberHostCall',
@@ -322,6 +323,7 @@
          'ClientInformation',
          'Caches',
          'Close',
+diff --git a/components/script_bindings/webidls/Window.webidl b/components/script_bindings/webidls/Window.webidl
 --- a/components/script_bindings/webidls/Window.webidl
 +++ b/components/script_bindings/webidls/Window.webidl
 @@ -3,6 +3,7 @@
@@ -340,9 +342,10 @@
    //void print();
    //any showModalDialog(DOMString url, optional any argument);
  
+diff --git a/components/servo/servo.rs b/components/servo/servo.rs
 --- a/components/servo/servo.rs
 +++ b/components/servo/servo.rs
-@@ -488,9 +488,26 @@
+@@ -532,9 +532,26 @@
  
      fn handle_embedder_message(&self, message: EmbedderMsg) {
          match message {
@@ -371,6 +374,7 @@
                  if let Err(error) = sender.send(WeberHostReply::Final(reply)) {
                      log::warn!("Weber host reply failed: {error:?}");
                  }
+diff --git a/components/servo/webview_delegate.rs b/components/servo/webview_delegate.rs
 --- a/components/servo/webview_delegate.rs
 +++ b/components/servo/webview_delegate.rs
 @@ -326,8 +326,8 @@
@@ -408,9 +412,10 @@
          None
      }
      /// Get the [`ScreenGeometry`] for this [`WebView`]. If this is unimplemented or returns `None`
+diff --git a/components/shared/embedder/lib.rs b/components/shared/embedder/lib.rs
 --- a/components/shared/embedder/lib.rs
 +++ b/components/shared/embedder/lib.rs
-@@ -468,6 +468,8 @@
+@@ -472,6 +472,8 @@
  #[derive(Deserialize, Serialize)]
  pub enum WeberHostReply {
      Final(Option<String>),
@@ -419,7 +424,7 @@
      Query(String, GenericSender<Option<String>>),
  }
  
-@@ -476,11 +478,29 @@
+@@ -480,11 +482,29 @@
  pub struct WeberDomQuery(pub GenericSender<WeberHostReply>);
  
  impl WeberDomQuery {
@@ -451,7 +456,7 @@
      }
  }
  
-@@ -501,6 +521,7 @@
+@@ -505,6 +525,7 @@
      ShowSimpleDialog(WebViewId, SimpleDialogRequest),
      /// A synchronous Weber host call. Always reply, including when unsupported.
      WeberHostCall(WebViewId, String, GenericSender<WeberHostReply>),

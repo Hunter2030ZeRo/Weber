@@ -1,5 +1,4 @@
 diff --git a/components/script/dom/performance/performance.rs b/components/script/dom/performance/performance.rs
-index 993c28539..65b7996f0 100644
 --- a/components/script/dom/performance/performance.rs
 +++ b/components/script/dom/performance/performance.rs
 @@ -5,6 +5,8 @@
@@ -11,7 +10,7 @@ index 993c28539..65b7996f0 100644
  
  use dom_struct::dom_struct;
  use js::context::JSContext;
-@@ -549,7 +551,18 @@ impl PerformanceMethods<crate::DomTypeHolder> for Performance {
+@@ -550,7 +552,18 @@
  
      /// <https://www.w3.org/TR/hr-time-2/#dom-performance-timeorigin>
      fn TimeOrigin(&self) -> DOMHighResTimeStamp {

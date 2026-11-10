@@ -127,7 +127,7 @@ presentation markers are native-buffer proxies, not optical scanout.
 Final source/build SHA-256:
 `5f27f1d7646d6f0cde58176a37f206b7860f331fb1f5f4955a9b3e491f3dcdce`.
 Release, locked/offline, `layer-shell`, SpiderMonkey JIT; `aotAvailable:false`.
-Servo remains `aac43a3f31a259f04a574f5ec4e959c943ad7cc7` (v0.7.0). SDK/runtime
+This historical comparison used Servo `aac43a3f31a259f04a574f5ec4e959c943ad7cc7` (v0.7.0). The current runtime migration and fresh comparison are recorded in [Servo 0.8 migration](servo-0.8-migration.md). SDK/runtime
 remains 0.6.0-alpha.5; no release published. Build information advertises
 `memoryReclaimPolicy: glibc-window-worker-release` on Linux/glibc.
 

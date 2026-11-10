@@ -232,7 +232,8 @@ memory or startup advantage over Electron or native GUI frameworks is claimed.
 | Shell foundation | [Optional layer panel, Hyprland IPC and native window picker](docs/shell-foundation.md) |
 | Project direction | [Linux beta checklist](docs/linux-beta-checklist.md) · [Beta plan](docs/beta-plan.md) · [Architecture](docs/architecture.md) |
 
-Builds pin Servo to `aac43a3f31a259f04a574f5ec4e959c943ad7cc7` (v0.7.0).
+Builds pin Servo to `4e136d8ef31b7c4748fbfac606ca463f3efd7537` (v0.8.0).
+Migration evidence and validation scope are recorded in [Servo 0.8 migration](docs/servo-0.8-migration.md).
 `Cargo.lock` and `app/pnpm-lock.yaml` pin resolved native and UI dependencies;
 tracked patches document Weber's engine extensions. Generated files, engine
 checkouts, local test artifacts and compiled packages are excluded from Git.

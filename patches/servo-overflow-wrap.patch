@@ -1,9 +1,8 @@
 diff --git a/components/fonts/glyph.rs b/components/fonts/glyph.rs
-index 8ddcd2e57..870e43193 100644
 --- a/components/fonts/glyph.rs
 +++ b/components/fonts/glyph.rs
-@@ -619,6 +619,24 @@ impl ShapedTextSlice {
-         }
+@@ -662,6 +662,50 @@
+         self.all_white_space
      }
  
 +    /// Split into views of the same shaped glyph buffer. Boundaries inside a
@@ -16,10 +15,36 @@ index 8ddcd2e57..870e43193 100644
 +            ShapedTextSlicer::for_glyph_range(self.shaped_text.clone(), self.glyph_range.clone());
 +        offsets
 +            .filter_map(|offset| {
-+                slicer.slice_until_character_offset(
++                let mut result = slicer.slice_until_character_offset(
 +                    offset.min(self.character_count),
-+                    self.slice_type.clone(),
-+                )
++                    TrailingWhiteSpace { hangable: Utf32CodeUnits(0), removable: Utf32CodeUnits(0) },
++                    false,
++                )?;
++                let slice = Arc::make_mut(&mut result);
++                // Preserve the original slice's whitespace classification in
++                // logical order, including RTL runs, without reshaping glyphs.
++                let mut trailing = TrailingWhiteSpace { hangable: GlyphCountAndAdvance::new(0, Au(0)), removable: GlyphCountAndAdvance::new(0, Au(0)) };
++                for (index, glyph) in slice.glyphs().enumerate() {
++                    let physical = slice.glyph_range.start + index;
++                    let from_end = if self.shaped_text.is_rtl {
++                        physical - self.glyph_range.start
++                    } else {
++                        self.glyph_range.end - physical - 1
++                    };
++                    let bucket = if from_end < self.trailing_white_space.removable.count {
++                        Some(&mut trailing.removable)
++                    } else if from_end < self.trailing_white_space.removable.count + self.trailing_white_space.hangable.count {
++                        Some(&mut trailing.hangable)
++                    } else { None };
++                    if let Some(bucket) = bucket {
++                        bucket.count += 1;
++                        bucket.advance += glyph.advance();
++                    }
++                }
++                slice.all_white_space = self.all_white_space ||
++                    trailing.removable.count + trailing.hangable.count == slice.glyph_count();
++                slice.trailing_white_space = trailing;
++                Some(result)
 +            })
 +            .collect()
 +    }
@@ -27,7 +52,7 @@ index 8ddcd2e57..870e43193 100644
      /// An iterator over the glyphs represented by this [`ShapedTextSlice`].
      pub fn glyphs(&self) -> impl DoubleEndedIterator<Item = GlyphInfo<'_>> + use<'_> {
          self.shaped_text.glyph_slice(self.glyph_range.clone())
-@@ -627,6 +645,7 @@ impl ShapedTextSlice {
+@@ -747,6 +791,7 @@
  
  /// A data structure used to efficiently slice up a [`ShapedText`] into [`ShapedTextSlice`]s.
  pub struct ShapedTextSlicer {
@@ -35,7 +60,7 @@ index 8ddcd2e57..870e43193 100644
      current_glyph_offset: usize,
      current_character_offset: Utf32CodeUnits,
      shaped_text: Arc<ShapedText>,
-@@ -634,13 +653,18 @@ pub struct ShapedTextSlicer {
+@@ -754,13 +799,18 @@
  
  impl ShapedTextSlicer {
      pub fn new(shaped_text: Arc<ShapedText>) -> Self {
@@ -57,7 +82,7 @@ index 8ddcd2e57..870e43193 100644
              current_glyph_offset,
              current_character_offset: Utf32CodeUnits(0),
              shaped_text,
-@@ -672,21 +696,21 @@ impl ShapedTextSlicer {
+@@ -800,21 +850,21 @@
          let iterator = if self.shaped_text.is_rtl {
              Either::Left(
                  self.shaped_text
@@ -84,10 +109,9 @@ index 8ddcd2e57..870e43193 100644
                  break;
              }
 diff --git a/components/layout/flow/inline/mod.rs b/components/layout/flow/inline/mod.rs
-index 1eceecb8c..e2c12c149 100644
 --- a/components/layout/flow/inline/mod.rs
 +++ b/components/layout/flow/inline/mod.rs
-@@ -102,7 +102,7 @@ use line::{
+@@ -102,7 +102,7 @@
  use malloc_size_of_derive::MallocSizeOf;
  use script::layout_dom::ServoLayoutNode;
  use servo_arc::Arc as ServoArc;
@@ -96,33 +120,16 @@ index 1eceecb8c..e2c12c149 100644
  use style::Zero;
  use style::computed_values::line_break::T as LineBreak;
  use style::computed_values::text_wrap_mode::T as TextWrapMode;
-@@ -2939,17 +2939,19 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
-                         TextRunItem::Tab { .. } => {
-                             self.process_preserved_tab(&parent_style, inline_formatting_context)
-                         },
--                        TextRunItem::TextSegment(segment) => {
+@@ -3172,7 +3172,7 @@
+                             *break_at_start,
+                         ),
+                         TextRunItem::TextSegment(segment) => {
 -                            self.process_text_segment(&parent_style, segment)
--                        },
-+                        TextRunItem::TextSegment(segment) => self.process_text_segment(
-+                            &parent_style,
-+                            segment,
-+                            inline_formatting_context.text_content(),
-+                        ),
++                            self.process_text_segment(&parent_style, segment, inline_formatting_context.text_content())
+                         },
                      }
                  }
-             },
-             InlineItem::Atomic(atomic, offset_in_text, _level) => {
-                 let can_wrap = self.text_wrap_mode() == TextWrapMode::Wrap;
--                if can_wrap &&
--                    self.had_content_yet_for_min_content &&
--                    !inline_formatting_context
-+                if can_wrap
-+                    && self.had_content_yet_for_min_content
-+                    && !inline_formatting_context
-                         .previous_character_prevents_soft_wrap_opportunity(*offset_in_text)
-                 {
-                     self.line_break_opportunity();
-@@ -3003,6 +3005,7 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
+@@ -3236,6 +3236,7 @@
          &mut self,
          parent_style: &AtomicRef<'_, ServoArc<ComputedValues>>,
          segment: &TextRunSegment,
@@ -130,9 +137,9 @@ index 1eceecb8c..e2c12c149 100644
      ) {
          let style_text = parent_style.get_inherited_text();
          let can_wrap = style_text.text_wrap_mode == TextWrapMode::Wrap;
-@@ -3011,7 +3014,12 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
-         // linebreaks after atomics as in layout.
-         let break_at_start = segment.break_at_start && self.had_content_yet_for_min_content;
+@@ -3261,7 +3262,12 @@
+         let hangable_characters_count_for_max_content =
+             parent_style.white_space_may_hang_conditionally();
  
 +        let emergency_intrinsic = can_wrap && style_text.overflow_wrap == style::values::computed::OverflowWrap::Anywhere;
 +        let mut remaining_text = if emergency_intrinsic { &text[Utf8CodeUnits::to_usize_range(&segment.byte_range)] } else { "" };
@@ -143,34 +150,31 @@ index 1eceecb8c..e2c12c149 100644
              // Break before each unbreakable run in this TextRun, except the first unless the
              // linebreaker was set to break before the first run.
              if can_wrap && (run_index != 0 || break_at_start) {
-@@ -3045,7 +3053,21 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
+@@ -3274,7 +3280,19 @@
+             if run.has_non_hangable_non_removable_content() {
+                 self.commit_pending_opening_pbm_for_inline_boxes();
+                 self.commit_pending_whitespace();
+-                self.add_inline_size(advance - removable_advance - hangable_advance);
++                if emergency_intrinsic && !run.all_white_space() {
++                    self.current_line.max_content += advance - removable_advance - hangable_advance;
++                    self.had_content_yet_for_max_content = true;
++                    for (index, slice) in TextRunSegment::grapheme_slices(run, run_text).iter().enumerate() {
++                        if index != 0 {
++                            self.line_break_opportunity();
++                        }
++                        self.current_line.min_content += slice.total_advance();
++                        self.had_content_yet_for_min_content = true;
++                    }
++                } else {
++                    self.add_inline_size(advance - removable_advance - hangable_advance);
++                }
              }
  
-             self.commit_pending_whitespace();
--            self.add_inline_size(advance);
-+            if can_wrap
-+                && style_text.overflow_wrap == style::values::computed::OverflowWrap::Anywhere
-+                && !run.is_whitespace()
-+            {
-+                self.current_line.max_content += advance;
-+                for (index, slice) in TextRunSegment::grapheme_slices(run, run_text).iter().enumerate() {
-+                    if index != 0 {
-+                        self.line_break_opportunity();
-+                    }
-+                    self.current_line.min_content += slice.total_advance();
-+                    self.had_content_yet_for_min_content = true;
-+                }
-+            } else {
-+                self.add_inline_size(advance);
-+            }
- 
-             // Typically whitespace glyphs are placed in a separate store,
-             // but for `white-space: break-spaces` we place the first whitespace
+             self.pending_whitespace.min_content += hangable_advance;
 diff --git a/components/layout/flow/inline/text_run.rs b/components/layout/flow/inline/text_run.rs
-index c6c599a25..6da064eca 100644
 --- a/components/layout/flow/inline/text_run.rs
 +++ b/components/layout/flow/inline/text_run.rs
-@@ -11,21 +11,23 @@ use atomic_refcell::AtomicRefCell;
+@@ -11,21 +11,23 @@
  use fonts::font_feature_values::ResolvedFontVariantAlternates;
  use fonts::{FontContext, FontRef, ShapedText, ShapedTextSlice, ShapingFlags, ShapingOptions};
  use icu_locale_core::subtags::Language;
@@ -196,7 +200,7 @@ index c6c599a25..6da064eca 100644
  };
  use unicode_bidi::Level;
  use unicode_script::Script;
-@@ -260,6 +262,22 @@ impl TextRunSegment {
+@@ -261,6 +263,22 @@
          self.byte_range.end = next_byte_index;
      }
  
@@ -219,7 +223,7 @@ index c6c599a25..6da064eca 100644
      fn layout_into_line_items(
          &self,
          text_run: &TextRun,
-@@ -271,9 +289,18 @@ impl TextRunSegment {
+@@ -272,9 +290,18 @@
              soft_wrap_policy = SegmentStartSoftWrapPolicy::Force;
          }
  
@@ -238,11 +242,11 @@ index c6c599a25..6da064eca 100644
  
              // Break before each unbreakable run in this TextRun, except the first unless the
              // linebreaker was set to break before the first run.
-@@ -282,12 +309,34 @@ impl TextRunSegment {
+@@ -283,12 +310,34 @@
              }
  
              let run_start = text_run.run_data.character_range_in_ifc_text.start;
--            ifc.push_glyph_store_to_unbreakable_segment(
+-            ifc.push_shaped_text_slice_to_unbreakable_segment(
 -                run.clone(),
 -                text_run,
 -                &self.info,
@@ -250,7 +254,7 @@ index c6c599a25..6da064eca 100644
 -            );
 +            let needs_emergency_breaks = overflow_wrap != OverflowWrap::Normal
 +                && ifc.text_wrap_mode == TextWrapMode::Wrap
-+                && !run.is_whitespace()
++                && !run.all_white_space()
 +                && ifc.current_line_segment.inline_size + run.total_advance()
 +                    > ifc.containing_block().size.inline;
 +            if needs_emergency_breaks {
@@ -259,7 +263,7 @@ index c6c599a25..6da064eca 100644
 +                let mut start = character_range_start;
 +                for slice in slices {
 +                    let end = start + slice.character_count();
-+                    ifc.push_glyph_store_to_unbreakable_segment(
++                    ifc.push_shaped_text_slice_to_unbreakable_segment(
 +                        slice,
 +                        text_run,
 +                        &self.info,
@@ -269,7 +273,7 @@ index c6c599a25..6da064eca 100644
 +                    start = end;
 +                }
 +            } else {
-+                ifc.push_glyph_store_to_unbreakable_segment(
++                ifc.push_shaped_text_slice_to_unbreakable_segment(
 +                    run.clone(),
 +                    text_run,
 +                    &self.info,

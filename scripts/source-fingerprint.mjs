@@ -24,7 +24,7 @@ export async function fingerprint() {
     revisions[engine] = (await git(['-C', `vendor/${engine}`, 'rev-parse', 'HEAD'])).toString().trim();
     hash.update(engine).update(revisions[engine]).update(await git(['-C', `vendor/${engine}`, 'diff', '--binary']));
   }
-  revisions.stylo = '0.22.0';
+  revisions.stylo = JSON.parse(await readFile('patches/stylo-source.json','utf8')).version;
   revisions.winit = JSON.parse(await readFile('patches/winit-source.json','utf8')).version;
   return { sourceHash: hash.digest('hex'), revisions };
 }

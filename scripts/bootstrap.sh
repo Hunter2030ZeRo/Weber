@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-revision=aac43a3f31a259f04a574f5ec4e959c943ad7cc7
+revision=4e136d8ef31b7c4748fbfac606ca463f3efd7537
 if [[ ! -d vendor/servo/.git ]]; then
-  git clone --depth 1 --branch v0.7.0 https://github.com/servo/servo.git vendor/servo
+  git clone --depth 1 --branch v0.8.0 https://github.com/servo/servo.git vendor/servo
 fi
 actual=$(git -C vendor/servo rev-parse HEAD)
 if [[ "$actual" != "$revision" ]]; then

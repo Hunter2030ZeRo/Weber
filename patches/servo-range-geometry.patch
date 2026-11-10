@@ -1,12 +1,14 @@
 diff --git a/components/layout/display_list/stacking_context.rs b/components/layout/display_list/stacking_context.rs
 --- a/components/layout/display_list/stacking_context.rs
 +++ b/components/layout/display_list/stacking_context.rs
-@@ -545,7 +545,13 @@
-                     text_decorations,
+@@ -633,7 +633,15 @@
+                     parent_info,
                  );
              },
 -            Fragment::Text(_) | Fragment::Image(_) | Fragment::IFrame(_) => {},
 +            Fragment::Text(fragment) => {
++                let containing_block = containing_block_info.for_non_absolute_descendants;
++                let cumulative_containing_block = containing_block.rect.translate(containing_block.accumulated_reference_frame_offset);
 +                *fragment.spatial.borrow_mut() = Some((
 +                    cumulative_containing_block.origin,
 +                    containing_block.scroll_node_id,
@@ -19,7 +21,7 @@ diff --git a/components/layout/display_list/stacking_context.rs b/components/lay
 diff --git a/components/layout/flow/inline/line.rs b/components/layout/flow/inline/line.rs
 --- a/components/layout/flow/inline/line.rs
 +++ b/components/layout/flow/inline/line.rs
-@@ -702,6 +702,8 @@
+@@ -707,6 +707,8 @@
              .push(FragmentAndData::new(
                  Fragment::Text(Arc::new(TextFragment {
                      base: BaseFragment::new(text_item.base_fragment_info, PhysicalRect::zero()),
@@ -31,7 +33,7 @@ diff --git a/components/layout/flow/inline/line.rs b/components/layout/flow/inli
 diff --git a/components/layout/fragment_tree/fragment.rs b/components/layout/fragment_tree/fragment.rs
 --- a/components/layout/fragment_tree/fragment.rs
 +++ b/components/layout/fragment_tree/fragment.rs
-@@ -7,13 +7,13 @@
+@@ -7,14 +7,14 @@
  use std::sync::atomic::AtomicBool;
  
  use app_units::Au;
@@ -42,12 +44,13 @@ diff --git a/components/layout/fragment_tree/fragment.rs b/components/layout/fra
  use layout_api::BoxAreaType;
  use malloc_size_of_derive::MallocSizeOf;
  use servo_arc::Arc as ServoArc;
+ use servo_base::cross_process_instant::CrossProcessInstant;
 -use servo_base::id::PipelineId;
 +use servo_base::id::{PipelineId, ScrollTreeNodeId};
  use servo_base::print_tree::PrintTree;
  use servo_base::text::Utf32CodeUnits;
  use servo_url::ServoUrl;
-@@ -95,6 +95,11 @@
+@@ -92,6 +92,11 @@
  #[derive(MallocSizeOf)]
  pub(crate) struct TextFragment {
      pub base: BaseFragment,
@@ -59,7 +62,7 @@ diff --git a/components/layout/fragment_tree/fragment.rs b/components/layout/fra
      #[conditional_malloc_size_of]
      pub run_data: Arc<SharedTextRunData>,
      #[conditional_malloc_size_of]
-@@ -447,6 +452,83 @@
+@@ -432,6 +437,83 @@
  }
  
  impl TextFragment {
@@ -146,16 +149,16 @@ diff --git a/components/layout/fragment_tree/fragment.rs b/components/layout/fra
 diff --git a/components/layout/layout_impl.rs b/components/layout/layout_impl.rs
 --- a/components/layout/layout_impl.rs
 +++ b/components/layout/layout_impl.rs
-@@ -94,7 +96,7 @@
+@@ -96,7 +96,7 @@
      process_current_css_zoom_query, process_effective_overflow_query,
      process_node_scroll_area_request, process_offset_parent_query, process_padding_request,
      process_resolved_font_style_query, process_resolved_style_request,
 -    process_scroll_container_query,
 +    process_scroll_container_query, process_text_range_rects_request,
  };
+ use crate::selection::PositionInInlineFormattingContext;
  use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
- use crate::{BoxTree, FragmentTree};
-@@ -590,6 +592,23 @@
+@@ -622,6 +622,23 @@
                  stacking_context_tree,
                  point_in_viewport,
              )
@@ -182,7 +185,7 @@ diff --git a/components/layout/layout_impl.rs b/components/layout/layout_impl.rs
 diff --git a/components/layout/query.rs b/components/layout/query.rs
 --- a/components/layout/query.rs
 +++ b/components/layout/query.rs
-@@ -70,6 +70,70 @@
+@@ -72,6 +72,70 @@
          .and_then(Fragment::retrieve_box_fragment)?;
      let scroll_tree_node_id = box_fragment.spatial_tree_node()?;
      Some(scroll_tree.cumulative_node_to_root_transform(scroll_tree_node_id))
@@ -252,7 +255,7 @@ diff --git a/components/layout/query.rs b/components/layout/query.rs
 +    Vec::new()
  }
  
- pub(crate) fn process_padding_request(node: ServoLayoutNode<'_>) -> Option<PhysicalSides> {
+ pub(crate) fn process_padding_request(node: ServoLayoutNode<'_>) -> Option<PhysicalSides<Au>> {
 diff --git a/components/script/dom/range/range.rs b/components/script/dom/range/range.rs
 --- a/components/script/dom/range/range.rs
 +++ b/components/script/dom/range/range.rs
@@ -264,10 +267,10 @@ diff --git a/components/script/dom/range/range.rs b/components/script/dom/range/
  use smallvec::SmallVec;
  use style_traits::CSSPixel;
  
-@@ -370,34 +371,63 @@
+@@ -376,45 +377,63 @@
  
      /// <https://drafts.csswg.org/cssom-view/#dom-range-getclientrects>
-     fn client_rects(&self, no_gc: &NoGC) -> Vec<Rect<Au, CSSPixel>> {
+     fn client_rects(&self, cx: &mut JSContext) -> Vec<Rect<Au, CSSPixel>> {
 -        // FIXME: For text nodes that are only partially selected, this should return the client
 -        // rect of the selected part, not the whole text node.
          let start = self.start_container();
@@ -282,31 +285,41 @@ diff --git a/components/script/dom/range/range.rs b/components/script/dom/range/
 -        // (including when the boundary points are identical).
 -        if self.collapsed() {
 -            if start.is::<CharacterData>() {
--                return start.border_boxes();
+-                return start.border_boxes(cx);
 -            } else {
 -                return vec![];
 -            }
 -        }
 -
 -        let document = start.owner_doc();
--        let unrooted_end = end.as_unrooted(no_gc);
--        start
--            .following_nodes_unrooted(no_gc, document.upcast::<Node>(), ShadowIncluding::No)
--            .take_while(move |node| *node != *end)
--            .chain(iter::once(unrooted_end))
--            .flat_map(move |node| node.border_boxes())
--            .collect()
+-        let nodes: Vec<DomRoot<Node>> = {
+-            let unrooted_end = end.as_unrooted(cx.no_gc());
+-            start
+-                .following_nodes_unrooted(
+-                    cx.no_gc(),
+-                    document.upcast::<Node>(),
+-                    ShadowIncluding::No,
+-                )
+-                .take_while(|node| *node != *end)
+-                .chain(iter::once(unrooted_end))
+-                .map(|node| node.as_rooted())
+-                .collect()
 +        if self.collapsed() && !start.is::<Text>() {
 +            return vec![];
 +        }
-+        let contains = |node: &Node| {
++        let contains = |no_gc: &NoGC, node: &Node| {
 +            node.GetParentNode().is_some_and(|parent| {
 +                bp_position(no_gc, &start, self.start_offset(), &parent, node.index())
 +                    != Ordering::Greater
 +                    && bp_position(no_gc, &end, self.end_offset(), &parent, node.index() + 1)
 +                        != Ordering::Less
 +            })
-+        };
+         };
+-
+-        nodes
+-            .iter()
+-            .flat_map(move |node| node.border_boxes(cx))
+-            .collect()
 +        let mut rects = Vec::new();
 +        for node in self
 +            .CommonAncestorContainer()
@@ -315,8 +328,8 @@ diff --git a/components/script/dom/range/range.rs b/components/script/dom/range/
 +            if let Some(text) = node.downcast::<Text>() {
 +                let data = text.upcast::<CharacterData>().data();
 +                let len = Utf16CodeUnits::length_of(AssumeUnder4GB, &data).0;
-+                if bp_position(no_gc, &node, len, &start, self.start_offset()) == Ordering::Less
-+                    || bp_position(no_gc, &node, 0, &end, self.end_offset()) == Ordering::Greater
++                if bp_position(cx.no_gc(), &node, len, &start, self.start_offset()) == Ordering::Less
++                    || bp_position(cx.no_gc(), &node, 0, &end, self.end_offset()) == Ordering::Greater
 +                {
 +                    continue;
 +                }
@@ -338,20 +351,20 @@ diff --git a/components/script/dom/range/range.rs b/components/script/dom/range/
 +                }
 +                rects.extend(
 +                    node.owner_window()
-+                        .text_range_rects_query(&node, begin..finish_scalar),
++                        .text_range_rects_query(cx, &node, begin..finish_scalar),
 +                );
 +            } else if node.is::<Element>()
-+                && contains(&node)
-+                && node.GetParentNode().is_none_or(|parent| !contains(&parent))
++                && contains(cx.no_gc(), &node)
++                && node.GetParentNode().is_none_or(|parent| !contains(cx.no_gc(), &parent))
 +            {
-+                rects.extend(node.border_boxes());
++                rects.extend(node.border_boxes(cx));
 +            }
 +        }
 +        rects
      }
  
      /// <https://dom.spec.whatwg.org/#concept-range-bp-set>
-@@ -1365,8 +1395,12 @@
+@@ -1412,8 +1431,12 @@
          // Step 4. Otherwise, return a DOMRect object describing the smallest rectangle that includes all
          // of the rectangles in list of which the height or width is not zero.
          let bounding_rect = list
@@ -369,28 +382,29 @@ diff --git a/components/script/dom/range/range.rs b/components/script/dom/range/
 diff --git a/components/script/dom/window/window.rs b/components/script/dom/window/window.rs
 --- a/components/script/dom/window/window.rs
 +++ b/components/script/dom/window/window.rs
-@@ -3167,6 +3167,17 @@
+@@ -3279,6 +3279,18 @@
              .query_box_areas(node.to_trusted_node_address(), area)
      }
  
 +    pub(crate) fn text_range_rects_query(
 +        &self,
++        cx: &mut JSContext,
 +        node: &Node,
 +        range: std::ops::Range<Utf32CodeUnits>,
 +    ) -> CSSPixelRectVec {
-+        self.layout_reflow(QueryMsg::BoxAreas);
++        self.layout_reflow(cx, QueryMsg::BoxAreas);
 +        self.layout
 +            .borrow()
 +            .query_text_range_rects(node.to_trusted_node_address(), range)
 +    }
 +
      pub(crate) fn client_rect_query(&self, node: &Node) -> Rect<i32, CSSPixel> {
-         self.layout_reflow(QueryMsg::ClientRectQuery);
+         self.layout_reflow_deprecated(QueryMsg::ClientRectQuery);
          self.layout
 diff --git a/components/shared/layout/lib.rs b/components/shared/layout/lib.rs
 --- a/components/shared/layout/lib.rs
 +++ b/components/shared/layout/lib.rs
-@@ -378,6 +378,11 @@
+@@ -391,6 +391,11 @@
          exclude_transform_and_inline: bool,
      ) -> Option<Rect<Au, CSSPixel>>;
      fn query_box_areas(&self, node: TrustedNodeAddress, area: BoxAreaType) -> CSSPixelRectVec;

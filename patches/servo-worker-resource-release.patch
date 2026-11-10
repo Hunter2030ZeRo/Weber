@@ -1,24 +1,23 @@
 diff --git a/components/script/dom/workers/dedicatedworkerglobalscope.rs b/components/script/dom/workers/dedicatedworkerglobalscope.rs
 --- a/components/script/dom/workers/dedicatedworkerglobalscope.rs
 +++ b/components/script/dom/workers/dedicatedworkerglobalscope.rs
-@@ -13,6 +13,7 @@
- use crossbeam_channel::{Receiver, Sender, unbounded};
+@@ -14,6 +14,7 @@
+ #[cfg(feature = "devtools")]
  use devtools_traits::DevtoolScriptControlMsg;
  use dom_struct::dom_struct;
 +use embedder_traits::EmbedderMsg;
  use fonts::FontContext;
  use js::context::JSContext;
- use js::jsapi::{Heap, JSObject};
-@@ -640,8 +641,13 @@
+ use js::jsapi::JSObject;
+@@ -644,9 +645,12 @@
                  }
  
                  // Drop worker rAF state before destroying the JS runtime.
 +                let embedder_chan = global_scope.script_to_embedder_chan().clone();
-                 global.clear_animation_frame_callbacks_and_unregister();
-                 scope.clear_js_runtime();
-+                // The DOM global can no longer be accessed after runtime teardown.
-+                // Notify through the cloned channel only, so the embedder may
-+                // coalesce reclamation of already-free native allocator pages.
+                 dedicated_worker_global_scope.clear_animation_frame_callbacks_and_unregister();
+                 global_scope.tear_down();
+                 worker_global_scope.clear_js_runtime();
++                // Do not access the destroyed DOM global after runtime teardown.
 +                let _ = embedder_chan.send(EmbedderMsg::DedicatedWorkerRuntimeReleased(webview_id));
              })
              .expect("Thread spawning failed")
@@ -26,7 +25,7 @@ diff --git a/components/script/dom/workers/dedicatedworkerglobalscope.rs b/compo
 diff --git a/components/servo/servo.rs b/components/servo/servo.rs
 --- a/components/servo/servo.rs
 +++ b/components/servo/servo.rs
-@@ -488,6 +488,11 @@
+@@ -532,6 +532,11 @@
  
      fn handle_embedder_message(&self, message: EmbedderMsg) {
          match message {
@@ -55,7 +54,7 @@ diff --git a/components/servo/webview_delegate.rs b/components/servo/webview_del
 diff --git a/components/shared/embedder/lib.rs b/components/shared/embedder/lib.rs
 --- a/components/shared/embedder/lib.rs
 +++ b/components/shared/embedder/lib.rs
-@@ -507,6 +507,8 @@
+@@ -511,6 +511,8 @@
  /// Messages towards the embedder.
  #[derive(Deserialize, IntoStaticStr, Serialize)]
  pub enum EmbedderMsg {

@@ -1,8 +1,7 @@
 diff --git a/components/constellation/constellation.rs b/components/constellation/constellation.rs
-index c1735a6f8..debbd0f92 100644
 --- a/components/constellation/constellation.rs
 +++ b/components/constellation/constellation.rs
-@@ -3349,6 +3349,10 @@ where
+@@ -3363,6 +3363,10 @@
              user_content_manager_id,
          }: NewWebViewDetails,
      ) {
@@ -13,7 +12,7 @@ index c1735a6f8..debbd0f92 100644
          let pipeline_id = PipelineId::new();
          let browsing_context_id = BrowsingContextId::from(webview_id);
          let load_data = LoadData::new_for_new_unrelated_webview(url);
-@@ -3393,9 +3397,6 @@ where
+@@ -3403,9 +3407,6 @@
              TargetSnapshotParams::default(),
              None,
          );
@@ -23,20 +22,27 @@ index c1735a6f8..debbd0f92 100644
      }
  
      #[servo_tracing::instrument(skip_all)]
-@@ -3410,6 +3411,12 @@ where
-         // Any queued history traversal requests are never going to finish at this point,
-         // so notify the embedder that they are now finished.
-         let webview = self.webviews.remove(&webview_id);
+@@ -3429,9 +3430,16 @@
+             .send(ConstellationToEmbedderMsg::WebViewClosed(webview_id));
+ 
+         // Step 5. Remove traversable from the user agent's top-level traversable set.
+-        if let Some(mut webview) = self.webviews.remove(&webview_id) {
+-            // Any queued history traversal requests are never going to finish at this point,
+-            // so notify the embedder that they are now finished.
++        // Any queued history traversal requests are never going to finish at this point,
++        // so notify the embedder that they are now finished.
++        let webview = self.webviews.remove(&webview_id);
 +        let painter_id = PainterId::from(webview_id);
 +        // A rendering context may be shared by several WebViews. Keep its font
 +        // keys until the last one closes; no ever-growing set of retired ids.
 +        if !self.webviews.keys().any(|id| PainterId::from(*id) == painter_id) {
 +            self.system_font_service.remove_painter(painter_id);
 +        }
-         if let Some(mut webview) = webview {
++        if let Some(mut webview) = webview {
              if let Some(ongoing_request) = webview.ongoing_history_traversal_request {
                  self.notify_embedder_of_completed_session_history_traversal_request(
-@@ -3765,6 +3772,10 @@ where
+                     &ongoing_request.traversal_request,
+@@ -3770,6 +3778,10 @@
              false, /* hidden */
              load_data,
          );
@@ -48,10 +54,9 @@ index c1735a6f8..debbd0f92 100644
              new_webview_id,
              new_pipeline_id,
 diff --git a/components/fonts/system_font_service.rs b/components/fonts/system_font_service.rs
-index 397da5c88..5db09701f 100644
 --- a/components/fonts/system_font_service.rs
 +++ b/components/fonts/system_font_service.rs
-@@ -19,7 +19,6 @@ use profile_traits::mem::{
+@@ -19,7 +19,6 @@
      ProcessReports, ProfilerChan, Report, ReportKind, ReportsChan, perform_memory_report,
  };
  use profile_traits::path;
@@ -59,7 +64,7 @@ index 397da5c88..5db09701f 100644
  use servo_base::generic_channel::{self, GenericReceiver};
  use servo_base::id::PainterId;
  use servo_config::pref;
-@@ -49,36 +48,30 @@ struct FontInstancesMapKey {
+@@ -49,36 +48,30 @@
      font_key: FontKey,
      pt_size: Au,
      variations: Vec<FontVariation>,
@@ -110,7 +115,7 @@ index 397da5c88..5db09701f 100644
  }
  
  impl SystemFontService {
-@@ -96,11 +89,8 @@ impl SystemFontService {
+@@ -96,11 +89,8 @@
                      port: receiver,
                      local_families: Default::default(),
                      paint_api,
@@ -123,11 +128,18 @@ index 397da5c88..5db09701f 100644
                  };
  
                  cache.refresh_local_families();
-@@ -145,29 +135,18 @@ impl SystemFontService {
+@@ -145,28 +135,17 @@
                      ));
                  },
                  SystemFontServiceMessage::GetFontKey(painter_id, result_sender) => {
--                    self.fetch_font_keys_if_needed(painter_id);
++                    let _ = result_sender.send(self.get_font_key(painter_id));
++                },
++                SystemFontServiceMessage::GetFontInstanceKey(painter_id, result_sender) => {
++                    let _ = result_sender.send(self.get_font_instance_key(painter_id));
++                },
++                SystemFontServiceMessage::PrefetchFontKeys(painter_id) => {
++                    self.painter_fonts.entry(painter_id).or_default();
+                     self.fetch_font_keys_if_needed(painter_id);
 -
 -                    let _ = result_sender.send(
 -                        self.free_font_keys
@@ -136,9 +148,8 @@ index 397da5c88..5db09701f 100644
 -                            .pop()
 -                            .unwrap(),
 -                    );
-+                    let _ = result_sender.send(self.get_font_key(painter_id));
-                 },
-                 SystemFontServiceMessage::GetFontInstanceKey(painter_id, result_sender) => {
+-                },
+-                SystemFontServiceMessage::GetFontInstanceKey(painter_id, result_sender) => {
 -                    self.fetch_font_keys_if_needed(painter_id);
 -                    let _ = result_sender.send(
 -                        self.free_font_instance_keys
@@ -147,19 +158,16 @@ index 397da5c88..5db09701f 100644
 -                            .pop()
 -                            .unwrap(),
 -                    );
-+                    let _ = result_sender.send(self.get_font_instance_key(painter_id));
-                 },
-                 SystemFontServiceMessage::PrefetchFontKeys(painter_id) => {
-+                    self.painter_fonts.entry(painter_id).or_default();
-                     self.fetch_font_keys_if_needed(painter_id);
-                 },
+-                },
+-                SystemFontServiceMessage::PrefetchFontKeys(painter_id) => {
+-                    self.fetch_font_keys_if_needed(painter_id);
++                },
 +                SystemFontServiceMessage::RemovePainter(painter_id) => {
 +                    self.painter_fonts.remove(&painter_id);
-+                },
+                 },
                  SystemFontServiceMessage::CollectMemoryReport(report_sender) => {
                      self.collect_memory_report(report_sender);
-                 },
-@@ -191,24 +170,53 @@ impl SystemFontService {
+@@ -191,24 +170,53 @@
          });
      }
  
@@ -223,7 +231,7 @@ index 397da5c88..5db09701f 100644
      }
  
      #[servo_tracing::instrument(skip_all)]
-@@ -269,20 +277,17 @@ impl SystemFontService {
+@@ -269,20 +277,17 @@
          options: FontInstancePlatformOptions,
          variations: Vec<FontVariation>,
      ) -> FontInstanceKey {
@@ -251,7 +259,7 @@ index 397da5c88..5db09701f 100644
                  let FontIdentifier::Local(local_font_identifier) = identifier else {
                      unreachable!("Should never have a web font in the system font service");
                  };
-@@ -294,17 +299,11 @@ impl SystemFontService {
+@@ -294,17 +299,11 @@
              font_key,
              pt_size,
              variations: variations.clone(),
@@ -271,7 +279,7 @@ index 397da5c88..5db09701f 100644
              paint_api.add_font_instance(
                  font_instance_key,
                  font_key,
-@@ -357,3 +356,91 @@ impl SystemFontService {
+@@ -357,3 +356,91 @@
              .clone()
      }
  }
@@ -364,10 +372,9 @@ index 397da5c88..5db09701f 100644
 +    }
 +}
 diff --git a/components/fonts/tests/font_context.rs b/components/fonts/tests/font_context.rs
-index a7805b411..edbaad4a2 100644
 --- a/components/fonts/tests/font_context.rs
 +++ b/components/fonts/tests/font_context.rs
-@@ -137,7 +137,8 @@ mod font_context {
+@@ -137,7 +137,8 @@
                          let _ = result_sender.send(());
                          break;
                      },
@@ -378,10 +385,9 @@ index a7805b411..edbaad4a2 100644
                      SystemFontServiceMessage::CollectMemoryReport(..) => {},
                  }
 diff --git a/components/shared/fonts/system_font_service_proxy.rs b/components/shared/fonts/system_font_service_proxy.rs
-index 12a9a5e01..a6ef11757 100644
 --- a/components/shared/fonts/system_font_service_proxy.rs
 +++ b/components/shared/fonts/system_font_service_proxy.rs
-@@ -37,6 +37,7 @@ pub enum SystemFontServiceMessage {
+@@ -37,6 +37,7 @@
          GenericSender<FontInstanceKey>,
      ),
      PrefetchFontKeys(PainterId),
@@ -389,7 +395,7 @@ index 12a9a5e01..a6ef11757 100644
      GetFontKey(PainterId, GenericSender<FontKey>),
      GetFontInstanceKey(PainterId, GenericSender<FontInstanceKey>),
      CollectMemoryReport(ReportsChan),
-@@ -191,6 +192,12 @@ impl SystemFontServiceProxy {
+@@ -191,6 +192,12 @@
              .expect("Failed to communicate with system font service.")
      }
  

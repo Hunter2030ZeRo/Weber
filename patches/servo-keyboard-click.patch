@@ -1,8 +1,7 @@
 diff --git a/components/script/dom/document/document_event_handler.rs b/components/script/dom/document/document_event_handler.rs
-index 8ccd71104..063649094 100644
 --- a/components/script/dom/document/document_event_handler.rs
 +++ b/components/script/dom/document/document_event_handler.rs
-@@ -2047,7 +2047,11 @@ impl DocumentEventHandler {
+@@ -2230,7 +2230,11 @@
              return;
          }
  
@@ -15,7 +14,7 @@ index 8ccd71104..063649094 100644
          event.upcast::<Event>().mark_as_handled();
      }
  
-@@ -2149,6 +2153,10 @@ impl DocumentEventHandler {
+@@ -2332,6 +2336,10 @@
              const LINE_WIDTH: f32 = 76.0;
  
              let current_scroll_offset = scrolling_box.scroll_position();
@@ -26,7 +25,7 @@ index 8ccd71104..063649094 100644
              (
                  current_scroll_offset,
                  match scroll {
-@@ -2158,14 +2166,8 @@ impl DocumentEventHandler {
+@@ -2341,14 +2349,8 @@
                          -current_scroll_offset.y + scrolling_box.content_size().height -
                              scrolling_box.size(cx.no_gc()).height,
                      ),
@@ -44,14 +43,12 @@ index 8ccd71104..063649094 100644
                      KeyboardScroll::Down => Vector2D::new(0.0, LINE_HEIGHT),
                      KeyboardScroll::Left => Vector2D::new(-LINE_WIDTH, 0.0),
 diff --git a/components/script/dom/node/node.rs b/components/script/dom/node/node.rs
-index b2f799aaa..9fdfa831d 100644
 --- a/components/script/dom/node/node.rs
 +++ b/components/script/dom/node/node.rs
-@@ -593,6 +593,15 @@ impl Node {
-         &self,
+@@ -617,6 +617,15 @@
          cx: &mut JSContext,
          event_type: Atom,
-+    ) {
+     ) {
 +        self.fire_synthetic_pointer_event_with_trust(cx, event_type, false);
 +    }
 +
@@ -60,10 +57,11 @@ index b2f799aaa..9fdfa831d 100644
 +        cx: &mut JSContext,
 +        event_type: Atom,
 +        trusted: bool,
-     ) {
++    ) {
          // Spec says the choice of which global to create the pointer event
          // on is not well-defined,
-@@ -636,7 +645,7 @@ impl Node {
+         // and refers to heycam/webidl#135
+@@ -659,7 +668,7 @@
          pointer_event.upcast::<Event>().set_composed(true);
  
          // Step 5. If the not trusted flag is set, initialize event's isTrusted attribute to false.

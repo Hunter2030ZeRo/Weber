@@ -1,23 +1,26 @@
 diff --git a/components/script/dom/mutationobserver/mutationobserver.rs b/components/script/dom/mutationobserver/mutationobserver.rs
-index b4b719b84..7e708ae19 100644
 --- a/components/script/dom/mutationobserver/mutationobserver.rs
 +++ b/components/script/dom/mutationobserver/mutationobserver.rs
-@@ -57,9 +57,10 @@ pub(crate) enum Mutation<'a> {
+@@ -57,9 +57,10 @@
  pub(crate) struct RegisteredObserver {
      pub(crate) observer: Dom<MutationObserver>,
      options: ObserverOptions,
-+    source: Option<Dom<Node>>,
- }
- 
+-}
+-
 -#[derive(JSTraceable, MallocSizeOf)]
++    source: Option<Dom<Node>>,
++}
++
 +#[derive(Clone, JSTraceable, MallocSizeOf)]
  pub(crate) struct ObserverOptions {
      attribute_old_value: bool,
      attributes: bool,
-@@ -98,6 +99,68 @@ impl MutationObserver {
-         &self.callback
-     }
+@@ -96,6 +97,68 @@
  
+     pub(crate) fn callback(&self) -> &TracedCallback<MutationCallback> {
+         &self.callback
++    }
++
 +    /// Preserve subtree observations on a removed subtree until notification.
 +    pub(crate) fn register_transient_observers(cx: &JSContext, node: &Node, parent: &Node) {
 +        let mut found = false;
@@ -78,12 +81,10 @@ index b4b719b84..7e708ae19 100644
 +            node.registered_mutation_observers()
 +                .is_some_and(|entries| entries.iter().any(|entry| entry.observer == self))
 +        });
-+    }
-+
+     }
+ 
      /// <https://dom.spec.whatwg.org/#queueing-a-mutation-record>
-     pub(crate) fn queue_a_mutation_record<'a, F>(
-         cx: &mut JSContext,
-@@ -248,7 +311,6 @@ impl MutationObserverMethods<crate::DomTypeHolder> for MutationObserver {
+@@ -248,7 +311,6 @@
      ) -> Fallible<DomRoot<MutationObserver>> {
          global.set_exists_mut_observer();
          let observer = MutationObserver::new_with_proto(cx, global, proto, callback);
@@ -91,7 +92,7 @@ index b4b719b84..7e708ae19 100644
          Ok(observer)
      }
  
-@@ -263,8 +325,8 @@ impl MutationObserverMethods<crate::DomTypeHolder> for MutationObserver {
+@@ -263,8 +325,8 @@
          let subtree = options.subtree;
  
          // Step 1
@@ -102,7 +103,7 @@ index b4b719b84..7e708ae19 100644
          {
              attributes = true;
          }
-@@ -303,13 +365,14 @@ impl MutationObserverMethods<crate::DomTypeHolder> for MutationObserver {
+@@ -303,13 +365,14 @@
          }
  
          // Step 7
@@ -118,7 +119,7 @@ index b4b719b84..7e708ae19 100644
                  registered.options.attribute_old_value = attribute_old_value;
                  registered.options.attributes = attributes;
                  registered.options.character_data = character_data;
-@@ -329,6 +392,7 @@ impl MutationObserverMethods<crate::DomTypeHolder> for MutationObserver {
+@@ -329,6 +392,7 @@
          if add_new_observer {
              target.add_mutation_observer(RegisteredObserver {
                  observer: Dom::from_ref(self),
@@ -127,10 +128,9 @@ index b4b719b84..7e708ae19 100644
                      attributes,
                      attribute_old_value,
 diff --git a/components/script/dom/node/node.rs b/components/script/dom/node/node.rs
-index b2f799aaa..59589e46d 100644
 --- a/components/script/dom/node/node.rs
 +++ b/components/script/dom/node/node.rs
-@@ -3089,7 +3089,8 @@ impl Node {
+@@ -3151,7 +3151,8 @@
              node.assign_slottables_for_a_tree(cx, ForceSlottableNodeReconciliation::Force);
          }
  
@@ -141,10 +141,9 @@ index b2f799aaa..59589e46d 100644
          // Step 16.
          if let SuppressObserver::Unsuppressed = suppress_observers {
 diff --git a/components/script/event_loop/script_mutation_observers.rs b/components/script/event_loop/script_mutation_observers.rs
-index 01f9a2393..019c5c1ca 100644
 --- a/components/script/event_loop/script_mutation_observers.rs
 +++ b/components/script/event_loop/script_mutation_observers.rs
-@@ -31,6 +31,14 @@ pub(crate) struct ScriptMutationObservers {
+@@ -31,6 +31,14 @@
  
  impl ScriptMutationObservers {
      pub(crate) fn add_mutation_observer(&self, observer: &MutationObserver) {
@@ -159,7 +158,7 @@ index 01f9a2393..019c5c1ca 100644
          self.mutation_observers
              .borrow_mut()
              .push(Dom::from_ref(observer));
-@@ -63,8 +71,8 @@ impl ScriptMutationObservers {
+@@ -63,8 +71,8 @@
              // Step 6.2 Empty mo’s record queue.
              record_queue.borrow_mut().clear();
  
