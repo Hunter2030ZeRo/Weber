@@ -1,0 +1,15 @@
+diff --git a/components/script/dom/workers/dedicatedworkerglobalscope.rs b/components/script/dom/workers/dedicatedworkerglobalscope.rs
+--- a/components/script/dom/workers/dedicatedworkerglobalscope.rs
++++ b/components/script/dom/workers/dedicatedworkerglobalscope.rs
+@@ -1017,6 +1017,11 @@
+         let pipeline_id = self.upcast::<GlobalScope>().pipeline_id();
+         let task = Box::new(task!(forward_error_to_worker_object: move |cx| {
+             let worker = worker.root();
++            // An interrupted module evaluation can settle after terminate().
++            // Discard its queued error, just as Worker::handle_message does.
++            if worker.is_terminated() {
++                return;
++            }
+             let global = worker.global();
+ 
+             // Step 7.2.2. Set notHandled to the result of firing an event named error at workerObject, using ErrorEvent,

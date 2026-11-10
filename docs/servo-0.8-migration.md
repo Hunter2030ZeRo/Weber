@@ -1,5 +1,9 @@
 # Servo 0.8 migration
 
+Subsequent optimization and Worker termination results are recorded in
+[offset-query optimization](offset-query-optimization.md). Measurements below
+remain the migration baseline.
+
 The runtime now pins Servo v0.8.0 at
 `4e136d8ef31b7c4748fbfac606ca463f3efd7537`, released on 2026-11-09.
 Primary upstream source: <https://github.com/servo/servo/releases/tag/v0.8.0>.

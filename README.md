@@ -228,7 +228,7 @@ memory or startup advantage over Electron or native GUI frameworks is claimed.
 | Worker memory reclamation | [Same-binary teardown memory comparison and policy](docs/worker-memory-reclamation.md) |
 | Process and data transport | [Direct calls, shared memory/file mappings and control pipes](docs/transport-policy.md) |
 | Window activation | [Wayland tokens, focus and lifetime checks](docs/window-activation.md) |
-| Performance | [Executable residency](docs/executable-residency.md) · [Font lifetimes](docs/font-lifetime-optimization.md) · [Window resource lifetimes](docs/window-resource-optimization.md) · [Document transfers](docs/native-transfer-optimization.md) · [General CPU](docs/jit-cpu-analysis.md) · [Input CPU](docs/editing-cpu-analysis.md) |
+| Performance | [Servo 0.8 query optimization](docs/offset-query-optimization.md) · [Executable residency](docs/executable-residency.md) · [Font lifetimes](docs/font-lifetime-optimization.md) · [Window resource lifetimes](docs/window-resource-optimization.md) · [Document transfers](docs/native-transfer-optimization.md) · [General CPU](docs/jit-cpu-analysis.md) · [Input CPU](docs/editing-cpu-analysis.md) |
 | Shell foundation | [Optional layer panel, Hyprland IPC and native window picker](docs/shell-foundation.md) |
 | Project direction | [Linux beta checklist](docs/linux-beta-checklist.md) · [Beta plan](docs/beta-plan.md) · [Architecture](docs/architecture.md) |
 

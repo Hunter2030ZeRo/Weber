@@ -1,0 +1,166 @@
+diff --git a/components/layout/fragment_tree/fragment.rs b/components/layout/fragment_tree/fragment.rs
+--- a/components/layout/fragment_tree/fragment.rs
++++ b/components/layout/fragment_tree/fragment.rs
+@@ -304,6 +304,22 @@
+                 &fragment.base.rect(),
+                 cumulative_content_rect_calculation,
+             )),
++            Fragment::Text(_) |
++            Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
++            Fragment::Image(_) |
++            Fragment::IFrame(_) => None,
++        }
++    }
++
++    /// Offset dimensions exclude transforms, scroll offsets and ancestor positions.
++    /// Keep the same first-fragment border box as the offset-position query.
++    pub(crate) fn offset_size(&self) -> Option<Size2D<Au, CSSPixel>> {
++        match self {
++            Fragment::LayoutRoot(fragment) => fragment.inner().offset_size(),
++            Fragment::Box(fragment) | Fragment::Float(fragment) => {
++                Some(fragment.border_rect().size.cast_unit())
++            },
++            Fragment::Positioning(fragment) => Some(fragment.base.rect().size.cast_unit()),
+             Fragment::Text(_) |
+             Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
+             Fragment::Image(_) |
+diff --git a/components/layout/layout_impl.rs b/components/layout/layout_impl.rs
+--- a/components/layout/layout_impl.rs
++++ b/components/layout/layout_impl.rs
+@@ -499,6 +499,21 @@
+         .unwrap_or_default()
+     }
+ 
++    fn query_offset_parent_node(&self, node: TrustedNodeAddress) -> Option<UntrustedNodeAddress> {
++        with_layout_state(|| {
++            let node = unsafe { ServoLayoutNode::new(&node) };
++            crate::query::process_offset_parent_node_query(node)
++        })
++    }
++
++    fn query_offset_size(&self, node: TrustedNodeAddress) -> Size2D<Au, CSSPixel> {
++        with_layout_state(|| {
++            let node = unsafe { ServoLayoutNode::new(&node) };
++            node.fragments_for_pseudo(None).first()?.offset_size()
++        })
++        .unwrap_or_default()
++    }
++
+     #[servo_tracing::instrument(skip_all)]
+     fn query_scroll_container(
+         &self,
+@@ -2151,6 +2166,8 @@
+                 QueryMsg::ScrollingAreaOrOffsetQuery |
+                 QueryMsg::TextIndexOrSegmentQuery => Self::StackingContextTreeConstruction,
+                 QueryMsg::ClientRectQuery |
++                QueryMsg::OffsetParentNodeQuery |
++                QueryMsg::OffsetSizeQuery |
+                 QueryMsg::CurrentCSSZoomQuery |
+                 QueryMsg::EffectiveOverflow |
+                 QueryMsg::ElementInnerOuterTextQuery |
+diff --git a/components/layout/query.rs b/components/layout/query.rs
+--- a/components/layout/query.rs
++++ b/components/layout/query.rs
+@@ -720,6 +720,12 @@
+     }
+ 
+     None
++}
++
++pub(crate) fn process_offset_parent_node_query(
++    node: ServoLayoutNode<'_>,
++) -> Option<embedder_traits::UntrustedNodeAddress> {
++    offset_parent_fragments(node)?.parent.base.tag.map(|tag| tag.node.into())
+ }
+ 
+ #[inline]
+diff --git a/components/script/dom/html/htmlelement.rs b/components/script/dom/html/htmlelement.rs
+--- a/components/script/dom/html/htmlelement.rs
++++ b/components/script/dom/html/htmlelement.rs
+@@ -636,9 +636,7 @@
+ 
+         let node = self.upcast::<Node>();
+         let window = self.owner_window();
+-        let (element, _) = window.offset_parent_query(node);
+-
+-        element
++        window.offset_parent_node_query(node)
+     }
+ 
+     /// <https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsettop>
+@@ -671,18 +669,14 @@
+     fn OffsetWidth(&self) -> i32 {
+         let node = self.upcast::<Node>();
+         let window = self.owner_window();
+-        let (_, rect) = window.offset_parent_query(node);
+-
+-        rect.size.width.to_nearest_px()
++        window.offset_size_query(node).width.to_nearest_px()
+     }
+ 
+     /// <https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetheight>
+     fn OffsetHeight(&self) -> i32 {
+         let node = self.upcast::<Node>();
+         let window = self.owner_window();
+-        let (_, rect) = window.offset_parent_query(node);
+-
+-        rect.size.height.to_nearest_px()
++        window.offset_size_query(node).height.to_nearest_px()
+     }
+ 
+     /// <https://html.spec.whatwg.org/multipage/#the-innertext-idl-attribute>
+diff --git a/components/script/dom/window/window.rs b/components/script/dom/window/window.rs
+--- a/components/script/dom/window/window.rs
++++ b/components/script/dom/window/window.rs
+@@ -3414,6 +3414,21 @@
+             .viewport_details(browsing_context_id)
+     }
+ 
++    pub(crate) fn offset_size_query(&self, node: &Node) -> Size2D<Au, CSSPixel> {
++        self.layout_reflow_deprecated(QueryMsg::OffsetSizeQuery);
++        self.layout.borrow().query_offset_size(node.to_trusted_node_address())
++    }
++
++    #[expect(unsafe_code)]
++    pub(crate) fn offset_parent_node_query(&self, node: &Node) -> Option<DomRoot<Element>> {
++        self.layout_reflow_deprecated(QueryMsg::OffsetParentNodeQuery);
++        self.layout.borrow().query_offset_parent_node(node.to_trusted_node_address())
++            .and_then(|address| {
++                let node = unsafe { from_untrusted_node_address(address) };
++                DomRoot::downcast(node)
++            })
++    }
++
+     #[expect(unsafe_code)]
+     pub(crate) fn offset_parent_query(
+         &self,
+diff --git a/components/shared/layout/lib.rs b/components/shared/layout/lib.rs
+--- a/components/shared/layout/lib.rs
++++ b/components/shared/layout/lib.rs
+@@ -34,7 +34,7 @@
+ use bitflags::bitflags;
+ pub use container_timing_record::ContainerTimingRecord;
+ use embedder_traits::{Cursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails};
+-use euclid::{Point2D, Rect};
++use euclid::{Point2D, Rect, Size2D};
+ use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
+ pub use largest_contentful_paint_candidate::LCPCandidate;
+ pub use layout_damage::LayoutDamage;
+@@ -400,6 +400,8 @@
+     fn query_current_css_zoom(&self, node: TrustedNodeAddress) -> f32;
+     fn query_element_inner_outer_text(&self, node: TrustedNodeAddress) -> String;
+     fn query_offset_parent(&self, node: TrustedNodeAddress) -> OffsetParentResponse;
++    fn query_offset_parent_node(&self, node: TrustedNodeAddress) -> Option<UntrustedNodeAddress>;
++    fn query_offset_size(&self, node: TrustedNodeAddress) -> Size2D<Au, CSSPixel>;
+     /// Query the scroll container for the given node. If node is `None`, the scroll container for
+     /// the viewport is returned.
+     fn query_scroll_container(
+@@ -601,6 +603,8 @@
+     InnerWindowDimensionsQuery,
+     NodesFromPointQuery,
+     OffsetParentQuery,
++    OffsetParentNodeQuery,
++    OffsetSizeQuery,
+     ScrollParentQuery,
+     ResolvedFontStyleQuery,
+     /// A style query, with an optional [`PropertyId`], used to limit the phases

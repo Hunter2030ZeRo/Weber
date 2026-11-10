@@ -9,7 +9,7 @@ vendor = root / "vendor/servo"
 revision = "4e136d8ef31b7c4748fbfac606ca463f3efd7537"
 names = ["transient-observers", "sync-host", "time-origin", "keyboard-click",
          "binary-host", "small-dom-scheduling", "safe-cut", "document-envelope", "font-lifecycle", "ime-composition", "native-editing", "message-port-lifetime",
-         "range-geometry", "app-origin", "indexeddb-durable-delete", "overflow-wrap", "ime-event-order", "worker-terminate-wakeup", "worker-resource-release"]
+         "range-geometry", "app-origin", "indexeddb-durable-delete", "overflow-wrap", "ime-event-order", "worker-terminate-wakeup", "worker-resource-release", "offset-queries", "worker-terminated-errors"]
 patches = [root / "patches" / f"servo-{name}.patch" for name in names]
 
 
