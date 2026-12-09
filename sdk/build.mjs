@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, cp, readdir, realpath } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, cp, link, readdir, realpath } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolve, relative, join, dirname, sep } from 'node:path';
@@ -7,7 +7,7 @@ import { copyRuntime } from './runtime-package.mjs';
 import { metadata, check, withTarget, viteConfig, atomicOutput, inside, digest, command, host } from './project.mjs';
 import { projectDependencies } from './framework.mjs';
 import { buildBackend } from './backend-build.mjs';
-import { desktopEntry } from './launcher.mjs';
+import { desktopEntry, validateExecutableName } from './launcher.mjs';
 
 async function list(directory) {
   const files = [];
@@ -66,7 +66,7 @@ export async function build(project, destination, aot) {
   await atomicOutput(destination, 'app.json', staging => buildInto(project, staging, aot));
   console.log(`Application ready (${aot ? 'AOT + JIT' : 'JIT'}): ${destination}`);
 }
-export async function packageApp(source, output) {
+export async function packageApp(source, output, executableName) {
   if (source === output || inside(source, output) || inside(output, source)) throw new Error('Package output must be separate from compiled app');
   if (process.platform !== 'linux') throw new Error('Application packaging is currently implemented only on Linux');
   const manifest = JSON.parse(await readFile(join(source, 'app.json'), 'utf8'));
@@ -85,11 +85,29 @@ export async function packageApp(source, output) {
     if (info.appIntegrationProtocol !== 1) throw new Error('This SDK alpha requires appIntegrationProtocol 1; select the matching alpha runtime');
     if (!manifest.nativeUnit && !info.sdkWorkflowVersion) throw new Error('Selected host does not support JIT-only app packages; rebuild Weber or set WEBER_HOST');
     if (manifest.backend && info.bunBackendProtocol !== 1) throw new Error('Selected host does not support the Bun backend protocol; rebuild Weber or set WEBER_HOST');
+    const supportsExecutable = info.appExecutableProtocol === 1;
+    if (executableName !== undefined && !supportsExecutable) throw new Error('Selected host cannot launch an app-specific executable; rebuild Weber or set WEBER_HOST');
+    const executable = supportsExecutable ? validateExecutableName(executableName ?? `app-${manifest.id}`) : undefined;
+    const desktop = desktopEntry(output, manifest, executable);
     await copyRuntime(binary, staging, info);
     const app = join(staging, 'application'); await mkdir(app, { recursive: true });
     for (const file of ['app.json', ...files.keys()]) { await mkdir(dirname(join(app, file)), { recursive: true }); await cp(join(source, file), join(app, file)); }
-    await writeFile(join(staging, 'APPLICATION.txt'), `Run ./weber --app ./application\n${manifest.nativeUnit ? 'Web comparison: ./weber --app ./application --web\n' : 'SpiderMonkey JIT application; no native AOT module.\n'}`);
-    await writeFile(join(staging, `${manifest.id}.desktop`), desktopEntry(output, manifest));
+    if (executable) {
+      const path = join(staging, 'manifest.json');
+      const runtime = JSON.parse(await readFile(path, 'utf8'));
+      // Keep the existing CLI entry, sharing the executable's disk blocks.
+      const branded = join(staging, executable);
+      const runtimeHost = join(staging, 'weber');
+      await link(runtimeHost, branded).catch(error => {
+        if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK', 'EXDEV'].includes(error.code)) throw error;
+        return cp(runtimeHost, branded, { force: false, errorOnExist: true });
+      });
+      runtime.applicationExecutable = executable;
+      await writeFile(path, JSON.stringify(runtime, null, 2) + '\n');
+    }
+    const launch = executable ? `./${executable}` : './weber --app ./application';
+    await writeFile(join(staging, 'APPLICATION.txt'), `Run ${launch}\n${manifest.nativeUnit ? 'Web comparison: ./weber --app ./application --web\n' : 'SpiderMonkey JIT application; no native AOT module.\n'}`);
+    await writeFile(join(staging, `${manifest.id}.desktop`), desktop);
   });
   console.log(`Relocatable application package: ${output}`);
 }

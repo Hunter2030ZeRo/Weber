@@ -139,7 +139,7 @@ export WEBER_HOST="$(pwd)/target/package/weber/weber"
 
 cd ../weber-notes
 npm run package
-./package/weber --app ./package/application
+./package/app-dev.weber.workbench
 ```
 
 For a WebGL2-enabled host, build with `cargo build --release --locked --features webgl2`
@@ -148,6 +148,13 @@ OpenGL ES features.
 
 The bundle contains the native executable, private libraries, notices and app
 resources. A JIT app without a backend runs without Node.js, npm or Bun installed.
+The app executable resolves its resources beside itself, so it works from a
+different working directory or after moving the whole package. Its default name
+is `app-<app-id>`, with an override through
+`weber package dist package --executable-name my-app`.
+The package also provides `./package/weber --app ./package/application` for
+explicit launches. A standalone host can open a dashboard with
+`weber https://dashboard.example`.
 Packaging also generates `<app-id>.desktop`; after moving the bundle, regenerate
 it with `weber launcher /absolute/bundle /output/app.desktop` before installing
 it in your desktop application directory. Weber does not install it automatically.

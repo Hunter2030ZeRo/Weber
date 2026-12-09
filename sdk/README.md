@@ -74,9 +74,13 @@ boundaries. Contenteditable, cross-platform backends and Hermes-only DOM are
 not included in this Linux preview target.
 
 Project commands: `npm run dev`, `npm run check`, `npm run build`,
-`npm start`, and `npm run package`. The final command produces `package/weber`,
-private libraries, notices and `application/`. Launch `./weber --app ./application`
-from that directory. Packaging verifies the runtime and application hashes.
+`npm start`, and `npm run package`. The final command produces
+`package/app-<app-id>`, private libraries, notices and `application/`.
+Use `weber package dist package --executable-name my-app` to set the executable
+name. Bundles also include the generic `weber` executable for explicit
+`./weber --app ./application` launches. Prepared hosts that predate
+`appExecutableProtocol` still produce the explicit launch bundle. Packaging
+verifies the runtime and application hashes.
 `WEBER_HOST` explicitly overrides the installed runtime with a prepared bundle.
 
 Runtime packages currently support Linux x64 with a compatible glibc loader,

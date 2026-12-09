@@ -16,6 +16,21 @@ try {
  assert.equal(result.stdout.trim(),app.name);await waitFor(async()=>{try{return JSON.parse(await readFile(record,'utf8'));}catch{return null;}},'actual launcher child argv');
  assert.deepEqual(JSON.parse(await readFile(record,'utf8')),['--app',join(bundle,'application')]);
  assert.throws(()=>desktopEntry(bundle,{id:'../bad',name:'Bad'}));
- await writeFile('artifacts/launcher-workflow.json',JSON.stringify({passed:true,source:await fingerprint(),specialPathRoundtrip:true,displayNameRoundtrip:true,existingFileProtected:true,scope:'Private-bus GIO DesktopAppInfo parses and executes a newly created headless argv recorder; spaces, dollar, backtick, quote, percent, backslash, Unicode and newline in display name. No user desktop installation.'},null,2));
+ const executable = 'launcher-test';
+ const namedDesktop = join(temporary, 'named.desktop');
+ const namedRecord = join(temporary, 'named-argv.json');
+ await writeFile(join(bundle, 'manifest.json'), JSON.stringify({applicationExecutable: executable}));
+ await writeFile(join(bundle, executable), await readFile(join(bundle, 'weber')), { mode: 0o755 });
+ await launcher(bundle, namedDesktop);
+ await execute('/usr/bin/python3', ['-c', 'import sys,gi; from gi.repository import Gio; app=Gio.DesktopAppInfo.new_from_filename(sys.argv[1]); assert app and app.launch([],None)', namedDesktop],
+   {env: {...process.env, WEBER_LAUNCH_TEST: namedRecord}});
+ const namedArgs = await waitFor(async () => {
+   try { return JSON.parse(await readFile(namedRecord, 'utf8')); } catch { return null; }
+ }, 'app-specific launcher child argv');
+ assert.deepEqual(namedArgs, []);
+ for (const name of ['../escape', 'weber', 'manifest.json', app.id + '.desktop']) {
+   assert.throws(() => desktopEntry(bundle, app, name));
+ }
+ await writeFile('artifacts/launcher-workflow.json',JSON.stringify({passed:true,source:await fingerprint(),specialPathRoundtrip:true,displayNameRoundtrip:true,existingFileProtected:true,namedExecutableRoundtrip:true,scope:'GIO DesktopAppInfo launches both the explicit compatibility entry and app-specific executable through paths containing spaces, shell metacharacters and Unicode. No user desktop installation.'},null,2));
  console.log('Desktop launcher GIO/argv roundtrip passed');
 }finally{await rm(temporary,{recursive:true,force:true});}

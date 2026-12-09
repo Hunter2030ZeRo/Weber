@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use servo::protocol_handler::{
     DoneChannel, FetchContext, ProtocolHandler, Request, ResourceFetchTiming, Response,
@@ -107,6 +107,42 @@ static APPLICATION: OnceLock<Application> = OnceLock::new();
 pub fn application() -> Option<&'static Application> {
     APPLICATION.get()
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeManifest {
+    application_executable: Option<String>,
+}
+
+pub fn packaged_application(executable: &Path) -> Result<Option<PathBuf>> {
+    let Some(name) = executable.file_name() else {
+        return Ok(None);
+    };
+    if name == "weber" || name == "weber-servo" {
+        return Ok(None);
+    }
+    let root = executable
+        .parent()
+        .context("Missing executable directory")?;
+    let path = root.join("manifest.json");
+    let metadata = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("Inspect {}", path.display())),
+    };
+    ensure!(
+        metadata.is_file() && metadata.len() <= 1_048_576,
+        "Invalid Weber runtime manifest at {}",
+        path.display()
+    );
+    let manifest: RuntimeManifest = serde_json::from_slice(&std::fs::read(&path)?)
+        .with_context(|| format!("Read {}", path.display()))?;
+    Ok(manifest
+        .application_executable
+        .filter(|entry| name == entry.as_str())
+        .map(|_| root.join("application")))
+}
+
 fn checked_file(root: &Path, file: &str, hash: &str) -> Result<(PathBuf, Vec<u8>)> {
     ensure!(
         !file.is_empty()

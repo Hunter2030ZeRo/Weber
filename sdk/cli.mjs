@@ -26,8 +26,11 @@ async function main() {
     const manifest = JSON.parse(await readFile(join(resolve(location), 'app.json'), 'utf8'));
     await command(host(Boolean(manifest.nativeUnit)), ['--app', resolve(location), ...flags], { cwd: process.cwd() }); return;
   }
-  if (action === 'package') { if (!location || flags.length !== 1) throw new Error('Usage: package APPLICATION OUTPUT'); await packageApp(resolve(location), resolve(flags[0])); return; }
-  console.log(`Weber SDK ${sdkVersion} (Linux developer alpha)\ninit PROJECT [solid|dom|react|vue|svelte|angular|shell|node|windows|notes|workbench]\ndev PROJECT\ncheck PROJECT\nbuild PROJECT [OUTPUT] [--aot]\nrun APPLICATION [--web]\npanel APPLICATION\npackage APPLICATION OUTPUT\nlauncher PACKAGE OUTPUT.desktop`);
+  if (action === 'package') {
+    if (!location || !flags[0] || (flags.length !== 1 && (flags.length !== 3 || flags[1] !== '--executable-name'))) throw new Error('Usage: package APPLICATION OUTPUT [--executable-name NAME]');
+    await packageApp(resolve(location), resolve(flags[0]), flags[2]); return;
+  }
+  console.log(`Weber SDK ${sdkVersion} (Linux developer alpha)\ninit PROJECT [solid|dom|react|vue|svelte|angular|shell|node|windows|notes|workbench]\ndev PROJECT\ncheck PROJECT\nbuild PROJECT [OUTPUT] [--aot]\nrun APPLICATION [--web]\npanel APPLICATION\npackage APPLICATION OUTPUT [--executable-name NAME]\nlauncher PACKAGE OUTPUT.desktop`);
   if (action && action !== '--help') throw new Error('Unknown SDK command');
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

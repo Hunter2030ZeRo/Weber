@@ -57,6 +57,7 @@ fn main() -> Result<()> {
         info["webgl2"] = cfg!(feature = "webgl2").into();
         info["activationProtocol"] = 1.into();
         info["appIntegrationProtocol"] = 1.into();
+        info["appExecutableProtocol"] = 1.into();
         info["storageProtocol"] = 1.into();
         info["clipboardProtocol"] = 1.into();
         info["browserClipboardProtocol"] = 1.into();
@@ -108,11 +109,10 @@ fn main() -> Result<()> {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let panel = args.first().is_some_and(|arg| arg == "--panel-app");
-    let application = panel || args.first().is_some_and(|arg| arg == "--app");
     if panel && !cfg!(feature = "layer-shell") {
         anyhow::bail!("Panel hosting requires a host built with --features layer-shell");
     }
-    if application {
+    let application_path = if panel || args.first().is_some_and(|arg| arg == "--app") {
         let path = args
             .get(1)
             .ok_or_else(|| anyhow!("--app requires a compiled application directory"))?;
@@ -120,13 +120,20 @@ fn main() -> Result<()> {
             args.len() == 2 || (args.len() == 3 && args[2] == "--web"),
             "Unknown application option"
         );
-        assets::configure_application(std::path::Path::new(path))?;
+        Some(std::path::PathBuf::from(path))
+    } else if args.is_empty() {
+        assets::packaged_application(&std::env::current_exe()?)?
+    } else {
+        None
+    };
+    if let Some(path) = &application_path {
+        assets::configure_application(path)?;
         anyhow::ensure!(
             !panel || assets::application().is_some_and(|app| app.unit_path.is_none()),
             "Panel hosting requires a JIT-only application"
         );
     }
-    let argument = if application {
+    let argument = if application_path.is_some() {
         let app = assets::application().ok_or_else(|| anyhow::anyhow!("Application missing"))?;
         let entry = if args.get(2).is_some_and(|arg| arg == "--web")
             || assets::application().is_some_and(|app| app.unit_path.is_none())
@@ -137,7 +144,7 @@ fn main() -> Result<()> {
         };
         format!("weber-app://{}/{}.html", app.origin_host(), entry)
     } else {
-        std::env::args().nth(1).unwrap_or_else(|| {
+        args.first().cloned().unwrap_or_else(|| {
             if cfg!(feature = "aot") {
                 "weber-app://desktop/aot.html"
             } else {
@@ -157,7 +164,7 @@ fn main() -> Result<()> {
         .ok()
         .filter(|token| !token.is_empty())
         .map(winit::window::ActivationToken::from_raw);
-    let _backend = if application {
+    let _backend = if application_path.is_some() {
         assets::application()
             .and_then(|app| app.backend_path.as_ref())
             .map(|path| {
