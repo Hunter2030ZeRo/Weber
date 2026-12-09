@@ -33,6 +33,7 @@ struct State {
 }
 struct Bridge {
     child: Child,
+    lifetime: crate::platform::process::BackendLifetime,
     writes: mpsc::SyncSender<String>,
     state: Arc<Mutex<State>>,
     capability: String,
@@ -41,7 +42,7 @@ struct Bridge {
 }
 impl Drop for Bridge {
     fn drop(&mut self) {
-        crate::platform::process::kill_backend_group(self.child.id());
+        self.lifetime.terminate();
         let _ = self.child.kill();
         let _ = self.child.wait();
         // Reader/writer threads own only pipes/shared state. They are not joined
@@ -184,8 +185,8 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    crate::platform::process::prepare_backend(&mut command);
-    let mut child = command.spawn().context("Starting Bun backend")?;
+    let (mut child, lifetime) = crate::platform::process::start_backend(&mut command)
+        .context("Starting application backend")?;
     let input = child
         .stdin
         .take()
@@ -312,6 +313,7 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
     });
     let mut bridge = Bridge {
         child,
+        lifetime,
         writes,
         state,
         capability,

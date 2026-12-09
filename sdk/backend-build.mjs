@@ -10,9 +10,10 @@ export async function buildBackend(project, config, destination) {
   if (typeof config.backend !== 'string' || !inside(project, resolve(project, config.backend))) throw new Error('backend must be an entry path inside the project');
   const bun = process.env.WEBER_BUN ?? 'bun';
   const version = (await promisify(execFile)(bun, ['--version'])).stdout.trim();
+  const file = process.platform === 'win32' ? 'backend.exe' : 'backend';
   const main = join(destination, '.backend-entry.mjs');
   await writeFile(main, `import { serve } from ${JSON.stringify(join(sdk, 'backend-runner.mjs'))};\nawait serve(() => import(${JSON.stringify(resolve(project, config.backend))}));\n`);
-  try { await command(bun, ['build', '--compile', main, '--outfile', join(destination, 'backend')], { cwd: project }); }
+  try { await command(bun, ['build', '--compile', main, '--outfile', join(destination, file)], { cwd: project }); }
   finally { await rm(main, { force: true }); }
-  return { runtime: 'bun', bunVersion: version, file: 'backend', sha256: digest(await readFile(join(destination, 'backend'))) };
+  return { runtime: 'bun', bunVersion: version, file, sha256: digest(await readFile(join(destination, file))) };
 }

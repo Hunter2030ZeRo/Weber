@@ -252,7 +252,7 @@ pub fn exchange_active(payload: &str) -> String {
 }
 #[cfg(any(feature = "aot", test))]
 pub fn exchange(control: &Shared, source: u64, payload: &str) -> String {
-    let request = if payload.len() > crate::platform::files::MAX_PAYLOAD {
+    let request = if payload.len() > crate::files::MAX_PAYLOAD {
         Err(anyhow!("Native request too large"))
     } else {
         serde_json::from_str(payload).map_err(Into::into)
@@ -277,7 +277,7 @@ fn exchange_request(
     let mut watch_started = false;
     let result = (|| -> Result<Value> {
         ensure!(
-            bytes <= crate::platform::files::MAX_PAYLOAD,
+            bytes <= crate::files::MAX_PAYLOAD,
             "Native request too large"
         );
         let request = request?;
@@ -867,7 +867,7 @@ mod tests {
             json!({"op":"close", "id":99}),
             json!({"op":"unknown", "padding":"\0".repeat(3000)}),
             json!({"op":"clipboard.poll", "padding":"한".repeat(22000)}),
-            json!({"op":"storage.start", "padding":"x".repeat(crate::platform::files::MAX_PAYLOAD)}),
+            json!({"op":"storage.start", "padding":"x".repeat(crate::files::MAX_PAYLOAD)}),
         ] {
             let expected = exchange(&shared(), 1, &request.to_string());
             assert_eq!(exchange_value(&shared(), 1, request), expected);

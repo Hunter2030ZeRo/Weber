@@ -8,9 +8,11 @@ mod assets;
 mod backend;
 #[cfg(feature = "aot")]
 mod dom;
+mod files;
 mod host;
 mod input;
 mod json;
+mod memory;
 mod native;
 mod platform;
 mod storage;
@@ -64,7 +66,9 @@ fn main() -> Result<()> {
         info["storageAreaQuotaBytes"] = 16_777_216.into();
         info["storageQueuedBytes"] = 4_194_304.into();
         info["safeCutProtocol"] = 1.into();
-        info["imeSurroundingProtocol"] = 1.into();
+        info["imeSurroundingProtocol"] = u64::from(cfg!(target_os = "linux")).into();
+        info["targetOs"] = std::env::consts::OS.into();
+        info["targetArch"] = std::env::consts::ARCH.into();
         info["nativeEditableProtocol"] = 1.into();
         info["imeCaretGeometryProtocol"] = 1.into();
         info["closeRequestProtocol"] = 1.into();
@@ -87,7 +91,7 @@ fn main() -> Result<()> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow!("TLS provider already installed"))?;
-    #[cfg(feature = "layer-shell")]
+    #[cfg(all(feature = "layer-shell", target_os = "linux"))]
     if std::env::args().nth(1).as_deref() == Some("--layer-probe") {
         return platform::layer::run(
             std::env::args()
@@ -97,7 +101,7 @@ fn main() -> Result<()> {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let panel = args.first().is_some_and(|arg| arg == "--panel-app");
-    if panel && !cfg!(feature = "layer-shell") {
+    if panel && !cfg!(all(feature = "layer-shell", target_os = "linux")) {
         anyhow::bail!("Panel hosting requires a host built with --features layer-shell");
     }
     let application_path = if panel || args.first().is_some_and(|arg| arg == "--app") {
@@ -180,7 +184,7 @@ fn main() -> Result<()> {
         matches!(url.scheme(), "http" | "https" | "file" | "weber-app"),
         "unsupported URL scheme"
     );
-    #[cfg(feature = "layer-shell")]
+    #[cfg(all(feature = "layer-shell", target_os = "linux"))]
     if panel {
         return platform::layer::run_panel(url.to_string());
     }

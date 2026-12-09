@@ -3,5 +3,12 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::*;
 
-#[cfg(not(target_os = "linux"))]
-compile_error!("Weber currently has a Linux Wayland backend");
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::*;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+compile_error!("Weber currently has Linux Wayland and Windows backends");
+#[cfg(all(target_os = "windows", feature = "aot"))]
+compile_error!("Hermes AOT building currently requires Linux");

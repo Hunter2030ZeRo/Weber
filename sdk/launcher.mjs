@@ -6,7 +6,15 @@ const field = value => value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replac
 const argument = value => '"' + value.replace(/%/g, '%%').replace(/[\\"$`]/g, '\\$&') + '"';
 const reservedNames = new Set(['application', 'lib', 'notices', 'patches', 'manifest.json', 'README.txt',
   'APPLICATION.txt', 'weber', 'weber-servo']);
-export function validateExecutableName(name) {
+export function validateExecutableName(name, windows = false) {
+  if (windows && typeof name === 'string') {
+    const stem = name.replace(/\.exe$/i, '');
+    if (stem.endsWith('.') || reservedNames.has(stem.toLowerCase()) ||
+        /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem)) {
+      throw new Error('Invalid application executable name');
+    }
+    name = stem + '.exe';
+  }
   if (typeof name !== 'string' || !/^[-\w][\w.-]{0,239}$/.test(name) || reservedNames.has(name)) {
     throw new Error('Invalid application executable name');
   }
@@ -27,6 +35,7 @@ export function desktopEntry(bundle, app, executable) {
 }
 /** Generates a launcher only; does not install into the user's desktop. */
 export async function launcher(bundle, output) {
+  if (process.platform !== 'linux') throw new Error('Desktop entry generation requires Linux');
   const app = JSON.parse(await readFile(join(bundle, 'application/app.json'), 'utf8'));
   const runtime = await readFile(join(bundle, 'manifest.json'), 'utf8').then(JSON.parse, error => {
     if (error.code !== 'ENOENT') throw error;

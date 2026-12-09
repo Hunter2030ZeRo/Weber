@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { dirname, resolve, relative, join, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { importTool, resolveTool, root, sdk, checkout, sdkVersion, installedRuntime, runtimePackageName, packageDirectory } from './toolchain.mjs';
+import { importTool, resolveTool, root, sdk, checkout, sdkVersion, installedRuntime, runtimeExecutable, runtimePackageName, packageDirectory } from './toolchain.mjs';
 import { projectDependencies } from './framework.mjs';
 import { weber } from './vite.mjs';
 
@@ -18,12 +18,15 @@ export const command = (program, args, options = {}) => new Promise((resolveRun,
 export function host(aot = false, project = process.cwd()) {
   if (process.env.WEBER_HOST) return resolve(process.env.WEBER_HOST);
   const runtime = installedRuntime(project);
-  if (runtime && !aot) return join(runtime, 'weber');
-  const prepared = checkout && [
+  if (runtime && !aot) return join(runtime, runtimeExecutable());
+  const windows = process.platform === 'win32';
+  const prepared = checkout && (windows ? [
+    'target/package/weber/weber.exe', 'target/release/weber-servo.exe', 'target/debug/weber-servo.exe',
+  ] : [
   ...(aot ? ['target/package/weber-platform-aot/weber'] : ['target/package/weber-clipboard-jit/weber', 'target/package/weber-foundation-jit/weber', 'target/package/weber-platform-jit/weber']),
   ...(aot ? ['target/package/weber-beta-aot/weber'] : ['target/package/weber-beta-jit/weber']),
   'target/package/weber-bun/weber', 'target/package/weber-vite/weber', 'target/debug/weber-servo', 'target/package/weber-framework/weber',
-  ].map(path => join(root, path)).find(existsSync);
+  ]).map(path => join(root, path)).find(existsSync);
   if (prepared) return prepared;
   throw new Error(aot ? 'Experimental AOT requires a prepared source checkout and an AOT-enabled WEBER_HOST' : `Native runtime missing: install ${runtimePackageName} from the local Weber runtime tarball, or set WEBER_HOST to a prepared host`);
 }

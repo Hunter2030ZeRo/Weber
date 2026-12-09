@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use std::{
-    fs::{DirBuilder, OpenOptions},
+    fs::{DirBuilder, Metadata, OpenOptions},
     io::Read,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
 };
@@ -22,4 +22,16 @@ pub(crate) fn private_file(options: &mut OpenOptions) {
 
 pub(crate) fn private_directory(builder: &mut DirBuilder) {
     builder.mode(0o700);
+}
+
+pub(crate) fn is_redirect(metadata: &Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+pub(crate) fn is_generic_host(name: &std::ffi::OsStr) -> bool {
+    name == "weber" || name == "weber-servo"
+}
+
+pub(crate) fn same_executable_name(name: &std::ffi::OsStr, entry: &str) -> bool {
+    name == entry
 }

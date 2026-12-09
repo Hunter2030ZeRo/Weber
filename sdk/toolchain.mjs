@@ -7,6 +7,7 @@ export const root = fileURLToPath(new URL('../', import.meta.url));
 export const sdk = fileURLToPath(new URL('.', import.meta.url));
 export const checkout = existsSync(join(root, 'scripts/package.py')) && existsSync(join(root, 'app/package.json'));
 export const sdkVersion = JSON.parse(readFileSync(join(sdk, 'package.json'), 'utf8')).version;
+export const runtimeExecutable = (windows = process.platform === 'win32') => windows ? 'weber.exe' : 'weber';
 export const runtimePackageName = `@weber/runtime-${process.platform}-${process.arch}`;
 export function installedRuntime(project = process.cwd()) {
   for (const base of [resolve(project), sdk]) {

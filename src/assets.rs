@@ -112,7 +112,7 @@ pub fn packaged_application(executable: &Path) -> Result<Option<PathBuf>> {
     let Some(name) = executable.file_name() else {
         return Ok(None);
     };
-    if name == "weber" || name == "weber-servo" {
+    if crate::platform::fs::is_generic_host(name) {
         return Ok(None);
     }
     let root = executable
@@ -133,7 +133,7 @@ pub fn packaged_application(executable: &Path) -> Result<Option<PathBuf>> {
         .with_context(|| format!("Read {}", path.display()))?;
     Ok(manifest
         .application_executable
-        .filter(|entry| name == entry.as_str())
+        .filter(|entry| crate::platform::fs::same_executable_name(name, entry))
         .map(|_| root.join("application")))
 }
 

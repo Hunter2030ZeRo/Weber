@@ -25,6 +25,7 @@ pub enum Wake {
     Exit(u64),
     Native,
     Backend,
+    #[cfg(target_os = "linux")]
     Clipboard,
     MemoryReady,
 }
@@ -166,7 +167,7 @@ impl Delegate {
         binary: bool,
     ) -> Option<Vec<u8>> {
         let _native_scope = crate::native::Scope::enter(&self.control, self.id);
-        if payload.len() > crate::platform::files::MAX_PAYLOAD {
+        if payload.len() > crate::files::MAX_PAYLOAD {
             return None;
         }
         let mut message: serde_json::Value = if binary {
@@ -572,7 +573,7 @@ impl Running {
             telemetry.emit(serde_json::json!({"stage":"activation-applied", "id":id}));
         }
         let parent_started = std::time::Instant::now();
-        let parent = desktop.window_parent(&window);
+        let parent = desktop.window_parent(id, &window);
         telemetry.emit(serde_json::json!({"stage":"portal-parent", "windowId":id, "available":parent.is_some(), "elapsedMs":parent_started.elapsed().as_secs_f64()*1000.0}));
         let context = Rc::new(
             WindowRenderingContext::new(
@@ -715,7 +716,7 @@ pub struct App {
     failure: Option<anyhow::Error>,
     telemetry: Rc<crate::telemetry::Telemetry>,
     reclaimer: crate::platform::memory::Reclaimer,
-    memory_profiler: Option<crate::platform::memory::Profiler>,
+    memory_profiler: Option<crate::memory::Profiler>,
     startup_activation: Option<ActivationToken>,
     pending_opens: Vec<PendingOpen>,
 }
@@ -748,7 +749,7 @@ impl App {
             failure: None,
             telemetry: Rc::new(crate::telemetry::Telemetry::new(started)),
             reclaimer: crate::platform::memory::Reclaimer::new(started),
-            memory_profiler: crate::platform::memory::Profiler::new(started),
+            memory_profiler: crate::memory::Profiler::new(started),
             startup_activation,
             pending_opens: Vec::new(),
         }
@@ -1157,6 +1158,7 @@ impl ApplicationHandler<Wake> for App {
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
             Wake::Clipboard => crate::platform::clipboard::deliver_browser(),
             Wake::MemoryReady => {
                 if let Some(profiler) = &mut self.memory_profiler {

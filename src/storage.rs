@@ -319,9 +319,13 @@ fn validate(request: &Value) -> Result<()> {
     }
     Ok(())
 }
+fn regular_file(metadata: &std::fs::Metadata) -> bool {
+    metadata.is_file() && !crate::platform::fs::is_redirect(metadata)
+}
+
 fn read_store(path: &Path) -> Result<BTreeMap<String, Value>> {
     if let Ok(info) = fs::symlink_metadata(path) {
-        ensure!(info.is_file(), "Storage file must be a regular file");
+        ensure!(regular_file(&info), "Storage file must be a regular file");
     }
     let mut options = OpenOptions::new();
     options.read(true);
@@ -331,8 +335,9 @@ fn read_store(path: &Path) -> Result<BTreeMap<String, Value>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(error.into()),
     };
+    let metadata = file.metadata()?;
     ensure!(
-        file.metadata()?.is_file() && file.metadata()?.len() <= MAX_STORE,
+        regular_file(&metadata) && metadata.len() <= MAX_STORE,
         "Invalid or oversized storage file"
     );
     let mut bytes = Vec::new();

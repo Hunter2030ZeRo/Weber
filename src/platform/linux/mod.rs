@@ -120,7 +120,7 @@ impl Desktop {
         }));
     }
 
-    pub(crate) fn window_parent(&mut self, window: &Window) -> Option<WindowParent> {
+    pub(crate) fn window_parent(&mut self, _id: u64, window: &Window) -> Option<WindowParent> {
         match self.exporter.as_mut()?.export(window) {
             Ok(parent) => parent,
             Err(error) => {

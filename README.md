@@ -49,7 +49,7 @@ needed for future Code-OSS/VS Code source ports; compatibility is not yet establ
 | Distribution | Local npm SDK/runtime packages and relocatable Linux application bundles with generated desktop launchers |
 
 **Platform status:** Linux x64 on Wayland is the implemented and tested target.
-Windows and macOS are planned. Weber is a developer alpha, not a released beta;
+Windows x64 has an experimental Win32 backend; native desktop validation is pending. macOS is planned. Weber is a developer alpha;
 the SDK and runtime packages are not published to npm.
 
 Full rich-editor compatibility, accessibility and broader platform integration remain
@@ -124,7 +124,7 @@ does not install Solid in DOM/React/Vue/Svelte/Angular projects. Svelte uses its
 official Vite plugin; Angular uses the Analog Vite plugin and strict Angular
 template compilation. See [framework integration](docs/frontend-frameworks.md)
 for tested versions, lifecycle integration and limits.
-The `windows` template demonstrates multiple app windows; it is not a Windows OS port.
+The `windows` template demonstrates multiple app windows on the current host.
 
 ### 3. Package for distribution
 
@@ -164,6 +164,28 @@ are still required; this is not a universal Linux binary.
 The SDK can also be installed independently of the source checkout using local
 tarballs. See the [npm distribution guide](docs/npm-distribution.md) for creating
 and installing the SDK and platform runtime packages.
+
+## Build on Windows x64
+
+Use the MSVC Rust target and the [Servo Windows build prerequisites](https://book.servo.org/building/windows.html).
+The Weber build also needs Python, Git Bash, Node.js and pnpm. Prepare the pinned
+source from Git Bash (`bash scripts/bootstrap.sh --prepare-only`). From a Visual
+Studio x64 developer PowerShell, build the SpiderMonkey host and package it:
+
+```powershell
+cargo build --locked --release --features webgl2
+python scripts/package.py --output target/package/weber
+./target/package/weber/weber.exe --app C:/Path/To/CompiledApp
+./target/package/weber/weber.exe https://example.com
+```
+
+The system needs a WGL/OpenGL-capable display driver and the Visual C++ x64
+Redistributable. Use `WEBER_HOST` with the prepared `weber.exe` and
+`node sdk/cli.mjs package dist package --executable-name MyApp` to produce
+`MyApp.exe`. The package supports relocation with its application directory
+and DLLs beside the runtime. The Windows preview uses Win32 clipboard, Common
+Item Dialog and backend Job Objects. Native notifications, surrounding-text
+exchange and the Hermes build are outside this preview.
 
 ## Runtime choices
 
