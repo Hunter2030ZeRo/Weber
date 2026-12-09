@@ -46,6 +46,7 @@ struct ApplicationManifest {
     id: String,
     name: String,
     version: String,
+    window_decorations: Option<bool>,
     engine: Option<Engine>,
     native_unit: Option<NativeUnit>,
     backend: Option<Backend>,
@@ -64,6 +65,9 @@ impl Application {
     }
     pub fn name(&self) -> &str {
         &self.manifest.name
+    }
+    pub fn window_decorations(&self) -> bool {
+        self.manifest.window_decorations.unwrap_or(true)
     }
     pub fn origin_host(&self) -> &str {
         &self.origin_host

@@ -1,0 +1,13 @@
+diff --git a/components/canvas/vello_cpu_backend.rs b/components/canvas/vello_cpu_backend.rs
+--- a/components/canvas/vello_cpu_backend.rs
++++ b/components/canvas/vello_cpu_backend.rs
+@@ -238,6 +238,9 @@
+                     alpha: 1.0,
+                 },
+             });
++            // Sample the source image relative to the destination rectangle.
++            self_.ctx.set_paint_transform(kurbo::Affine::translate(destination.to_vec2()));
+             self_.ctx.fill_rect(&rect);
++            self_.ctx.reset_paint_transform();
+
+             // self_.ctx.pop_layer();

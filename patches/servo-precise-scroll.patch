@@ -1,0 +1,167 @@
+diff --git a/components/shared/embedder/input_events.rs b/components/shared/embedder/input_events.rs
+--- a/components/shared/embedder/input_events.rs
++++ b/components/shared/embedder/input_events.rs
+@@ -2,6 +2,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
++use std::num::NonZeroU32;
+ use std::sync::atomic::{AtomicUsize, Ordering};
+
+ use bitflags::bitflags;
+@@ -406,11 +407,18 @@
+ pub struct WheelEvent {
+     pub delta: WheelDelta,
+     pub point: WebViewPoint,
++    /// The current display refresh rate for an embedder's precise scroll input.
++    /// This is a scheduling hint and is never exposed to the page.
++    pub precise_scroll_refresh_millihertz: Option<NonZeroU32>,
+ }
+
+ impl WheelEvent {
+     pub fn new(delta: WheelDelta, point: WebViewPoint) -> Self {
+-        WheelEvent { delta, point }
++        WheelEvent {
++            delta,
++            point,
++            precise_scroll_refresh_millihertz: None,
++        }
+     }
+ }
+
+diff --git a/components/script/dom/document/document_event_handler.rs b/components/script/dom/document/document_event_handler.rs
+--- a/components/script/dom/document/document_event_handler.rs
++++ b/components/script/dom/document/document_event_handler.rs
+@@ -314,7 +314,9 @@
+                 .and_then(|index| pending_input_events.get_mut(index)) &&
+                 let InputEvent::Wheel(ref mut existing_wheel_event) =
+                     existing_constellation_wheel_event.event.event &&
+-                existing_wheel_event.delta.mode == new_wheel_event.delta.mode
++                existing_wheel_event.delta.mode == new_wheel_event.delta.mode &&
++                existing_wheel_event.precise_scroll_refresh_millihertz ==
++                    new_wheel_event.precise_scroll_refresh_millihertz
+             {
+                 self.coalesced_wheel_event_ids
+                     .borrow_mut()
+@@ -337,6 +339,19 @@
+     /// "update the rendering."
+     pub(crate) fn has_pending_input_events(&self) -> bool {
+         !self.pending_input_events.borrow().is_empty()
++    }
++
++    pub(crate) fn pending_precise_scroll_interval(&self) -> Option<Duration> {
++        self.pending_input_events
++            .borrow()
++            .iter()
++            .filter_map(|event| match &event.event.event {
++                InputEvent::Wheel(wheel) => wheel.precise_scroll_refresh_millihertz,
++                _ => None,
++            })
++            .max()
++            // Round down to the display period in nanoseconds.
++            .map(|refresh| Duration::from_nanos(1_000_000_000_000 / u64::from(refresh.get())))
+     }
+
+     pub(crate) fn alternate_action_keyboard_modifier_active(&self) -> bool {
+diff --git a/components/script/event_loop/script_thread.rs b/components/script/event_loop/script_thread.rs
+--- a/components/script/event_loop/script_thread.rs
++++ b/components/script/event_loop/script_thread.rs
+@@ -409,7 +409,7 @@
+     /// The ScriptThread schedules calls to "update the rendering," but the renderer can
+     /// also do this when animating. Renderer-based calls always take precedence.
+     #[no_trace]
+-    scheduled_update_the_rendering: RefCell<Option<TimerId>>,
++    scheduled_update_the_rendering: RefCell<Option<(TimerId, Instant)>>,
+
+     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
+     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
+@@ -1068,14 +1068,22 @@
+     }
+
+     fn cancel_scheduled_update_the_rendering(&self) {
+-        if let Some(timer_id) = self.scheduled_update_the_rendering.borrow_mut().take() {
++        if let Some((timer_id, _)) = self.scheduled_update_the_rendering.borrow_mut().take() {
+             self.timer_scheduler.borrow_mut().cancel_timer(timer_id);
+         }
+     }
+
+-    fn schedule_update_the_rendering_timer_if_necessary(&self, delay: Duration) {
+-        if self.scheduled_update_the_rendering.borrow().is_some() {
+-            return;
++    fn schedule_update_the_rendering_timer_if_necessary(
++        &self,
++        deadline: Instant,
++        precise_scroll_pending: bool,
++    ) {
++        let scheduled = *self.scheduled_update_the_rendering.borrow();
++        if let Some((_, scheduled_deadline)) = scheduled {
++            if !precise_scroll_pending || scheduled_deadline <= deadline {
++                return;
++            }
++            self.cancel_scheduled_update_the_rendering();
+         }
+
+         debug!("Scheduling ScriptThread animation frame.");
+@@ -1084,10 +1092,10 @@
+             callback: Box::new(move || {
+                 trigger_script_thread_animation.store(true, Ordering::Relaxed);
+             }),
+-            duration: delay,
++            duration: deadline.saturating_duration_since(Instant::now()),
+         });
+
+-        *self.scheduled_update_the_rendering.borrow_mut() = Some(timer_id);
++        *self.scheduled_update_the_rendering.borrow_mut() = Some((timer_id, deadline));
+     }
+
+     /// <https://html.spec.whatwg.org/multipage/#update-the-rendering>
+@@ -1307,17 +1315,25 @@
+                     document.has_active_request_animation_frame_callbacks())
+         });
+
++        let precise_scroll_interval = self
++            .documents
++            .borrow()
++            .iter()
++            .filter(|(_, document)| document.is_fully_active() && !document.window().throttled())
++            .filter_map(|(_, document)| document.event_handler().pending_precise_scroll_interval())
++            .min();
++
+         // If we are not running animations and no rendering update is
+         // necessary, just exit early and schedule the next rendering update
+         // when it becomes necessary.
+-        if !needs_rendering_update && !running_animations {
++        if !needs_rendering_update && !running_animations && precise_scroll_interval.is_none() {
+             return;
+         }
+
+         // If animations are running and a reflow in this event loop iteration
+         // produced a display list, rely on the renderer to inform us of the
+         // next animation tick / rendering opportunity.
+-        if running_animations && built_any_display_lists {
++        if running_animations && built_any_display_lists && precise_scroll_interval.is_none() {
+             return;
+         }
+
+@@ -1339,13 +1355,16 @@
+             Duration::from_millis(20)
+         };
+
+-        let time_since_last_rendering_opportunity = self
++        // Use a shorter deadline only while precise input is waiting. A 20 ms
++        // fallback otherwise limits wheel dispatch to 50 updates per second.
++        let delay = precise_scroll_interval
++            .map_or(animation_delay, |interval| interval.min(animation_delay));
++        let deadline = self
+             .last_render_opportunity_time
+             .get()
+-            .map(|last_render_opportunity_time| Instant::now() - last_render_opportunity_time)
+-            .unwrap_or(Duration::MAX)
+-            .min(animation_delay);
++            .map_or_else(Instant::now, |last| last + delay);
+         self.schedule_update_the_rendering_timer_if_necessary(
+-            animation_delay - time_since_last_rendering_opportunity,
++            deadline,
++            precise_scroll_interval.is_some(),
+         );
+     }

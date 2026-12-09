@@ -44,6 +44,7 @@ fn main() -> Result<()> {
         info["frameworkVersion"] = env!("CARGO_PKG_VERSION").into();
         info["sdkWorkflowVersion"] = env!("CARGO_PKG_VERSION").into();
         info["bunBackendProtocol"] = 1.into();
+        info["preciseScrollPacingProtocol"] = 1.into();
         info["aotAvailable"] = cfg!(feature = "aot").into();
         info["layerShellProbe"] = cfg!(feature = "layer-shell").into();
         info["layerPanelProtocol"] = if cfg!(feature = "layer-shell") { 1 } else { 0 }.into();
@@ -53,6 +54,7 @@ fn main() -> Result<()> {
             serde_json::json!([])
         };
         info["windowProtocol"] = 2.into();
+        info["webgl2"] = cfg!(feature = "webgl2").into();
         info["activationProtocol"] = 1.into();
         info["appIntegrationProtocol"] = 1.into();
         info["storageProtocol"] = 1.into();
@@ -60,6 +62,9 @@ fn main() -> Result<()> {
         info["browserClipboardProtocol"] = 1.into();
         info["fileDialogProtocol"] = 1.into();
         info["fileDialogParentProtocol"] = 1.into();
+        info["filePathPickerProtocol"] = 4.into();
+        info["workbenchWindowProtocol"] = 1.into();
+        info["pageZoomProtocol"] = 1.into();
         info["clipboardMaxTextBytes"] = 262_144.into();
         info["storageMaxValueBytes"] = 1_048_576.into();
         info["storageAreaQuotaBytes"] = 16_777_216.into();

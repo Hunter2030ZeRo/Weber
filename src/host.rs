@@ -686,7 +686,11 @@ impl Running {
                 }
                 self.webview.set_focused(focused);
             }
-            other => self.input.forward(&self.webview, other),
+            other => self.input.forward(&self.webview, other, || {
+                self.window
+                    .current_monitor()
+                    .and_then(|monitor| monitor.refresh_rate_millihertz())
+            }),
         }
     }
 }
@@ -918,6 +922,7 @@ impl App {
                     let id = match &command {
                         crate::native::Command::Title(id, _)
                         | crate::native::Command::Resize(id, _, _)
+                        | crate::native::Command::PageZoom(id, _)
                         | crate::native::Command::Maximize(id, _)
                         | crate::native::Command::Fullscreen(id, _)
                         | crate::native::Command::Resizable(id, _) => *id,
@@ -944,6 +949,9 @@ impl App {
                                     running.webview.resize(size);
                                     running.window.request_redraw();
                                 }
+                            }
+                            crate::native::Command::PageZoom(_, percent) => {
+                                running.webview.set_page_zoom(f32::from(percent) / 100.0);
                             }
                             crate::native::Command::Maximize(_, value) => {
                                 running.window.set_maximized(value)
@@ -1103,6 +1111,7 @@ impl ApplicationHandler<Wake> for App {
                     ..servo::Opts::default()
                 })
                 .preferences(servo::Preferences {
+                    dom_webgl2_enabled: cfg!(feature = "webgl2"),
                     dom_indexeddb_enabled: true,
                     dom_composition_event_enabled: true,
                     dom_exec_command_enabled: true,
@@ -1153,8 +1162,12 @@ impl ApplicationHandler<Wake> for App {
         self.telemetry.emit(serde_json::json!({"stage":"portal-parent-initialized", "available":self.exporter.is_some(), "elapsedMs":parent_started.elapsed().as_secs_f64()*1000.0}));
         self.servo = Some(servo);
         let activation = self.startup_activation.take();
-        if let Err(error) = self.open(event_loop, 1, crate::native::Options::default(), activation)
-        {
+        let mut options = crate::native::Options::default();
+        if let Some(app) = crate::assets::application() {
+            options.title = app.name().to_owned();
+            options.decorations = app.window_decorations();
+        }
+        if let Err(error) = self.open(event_loop, 1, options, activation) {
             self.failure = Some(error);
             event_loop.exit();
         }

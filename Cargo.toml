@@ -8,6 +8,7 @@ description = "Weber Linux Wayland application runtime (developer alpha)"
 
 [features]
 default = []
+webgl2 = ["servo/webgl"]
 aot = ["dep:cxx", "dep:cxx-build"]
 layer-shell = ["dep:wayland-protocols-wlr", "dep:calloop", "dep:calloop-wayland-source"]
 
@@ -79,3 +80,6 @@ atomic_refcell = "0.1.14"
 [patch.crates-io]
 winit = { path = "vendor/winit" }
 stylo = { path = "vendor/stylo" }
+
+[workspace]
+exclude = ["vendor/servo", "vendor/stylo", "vendor/winit"]

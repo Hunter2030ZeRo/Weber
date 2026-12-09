@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use servo::{
     InputEvent, Key, KeyState, KeyboardEvent, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
     NamedKey, WebView, WheelDelta, WheelEvent, WheelMode,
@@ -27,7 +29,12 @@ impl Input {
         self.finish_ime_batch(view);
         deliver_composition(view, self.composition.commit_on_blur());
     }
-    pub fn forward(&mut self, view: &WebView, event: WindowEvent) {
+    pub fn forward(
+        &mut self,
+        view: &WebView,
+        event: WindowEvent,
+        display_refresh: impl FnOnce() -> Option<u32>,
+    ) {
         if !matches!(event, WindowEvent::Ime(_)) {
             self.finish_ime_batch(view);
         }
@@ -54,11 +61,15 @@ impl Input {
                 InputEvent::MouseButton(MouseButtonEvent::new(action, button, self.point.into()))
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (x, y) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (f64::from(x) * 76.0, f64::from(y) * 76.0),
-                    MouseScrollDelta::PixelDelta(p) => (p.x, p.y),
+                let (x, y, refresh) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        (f64::from(x) * 76.0, f64::from(y) * 76.0, None)
+                    }
+                    MouseScrollDelta::PixelDelta(p) => {
+                        (p.x, p.y, display_refresh().and_then(NonZeroU32::new))
+                    }
                 };
-                InputEvent::Wheel(WheelEvent::new(
+                let mut wheel = WheelEvent::new(
                     WheelDelta {
                         x,
                         y,
@@ -66,7 +77,9 @@ impl Input {
                         mode: WheelMode::DeltaPixel,
                     },
                     self.point.into(),
-                ))
+                );
+                wheel.precise_scroll_refresh_millihertz = refresh;
+                InputEvent::Wheel(wheel)
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();

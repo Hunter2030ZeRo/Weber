@@ -142,6 +142,10 @@ npm run package
 ./package/weber --app ./package/application
 ```
 
+For a WebGL2-enabled host, build with `cargo build --release --locked --features webgl2`
+before packaging. The compositor and graphics driver must support the required
+OpenGL ES features.
+
 The bundle contains the native executable, private libraries, notices and app
 resources. A JIT app without a backend runs without Node.js, npm or Bun installed.
 Packaging also generates `<app-id>.desktop`; after moving the bundle, regenerate

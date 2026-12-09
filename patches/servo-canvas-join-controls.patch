@@ -1,0 +1,14 @@
+diff --git a/components/script/dom/canvas/2d/canvas_state.rs b/components/script/dom/canvas/2d/canvas_state.rs
+--- a/components/script/dom/canvas/2d/canvas_state.rs
++++ b/components/script/dom/canvas/2d/canvas_state.rs
+@@ -2540,7 +2540,10 @@
+
+             let font = font_group.find_by_codepoint(font_context, character, next_char, language);
+
++            // Keep joining controls in the surrounding run so the shaper can use them.
++            let is_join_control = matches!(character, '\u{200C}' | '\u{200D}');
+             if !is_variation_selector(character) &&
++                !is_join_control &&
+                 !current_text_run.script_and_font_compatible(script, &font)
+             {
+                 let previous_text_run = std::mem::replace(

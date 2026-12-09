@@ -63,6 +63,7 @@ pub enum Command {
     CloseConfirmed(u64),
     Title(u64, String),
     Resize(u64, u32, u32),
+    PageZoom(u64, u16),
     Maximize(u64, bool),
     Fullscreen(u64, bool),
     Resizable(u64, bool),
@@ -521,7 +522,7 @@ fn exchange_request(
             }
             Some(
                 "close" | "title" | "resize" | "maximize" | "fullscreen" | "resizable"
-                | "decorations" | "minimize" | "attention" | "drag" | "drag-resize",
+                | "decorations" | "minimize" | "attention" | "drag" | "drag-resize" | "page-zoom",
             ) => {
                 ensure!(
                     control.windows.contains_key(&id),
@@ -562,6 +563,16 @@ fn exchange_request(
                             None
                         };
                         Command::Drag(id, direction)
+                    }
+                    Some("page-zoom") => {
+                        ensure!(id == source, "Page zoom requires the calling window");
+                        let percent = request["percent"]
+                            .as_u64()
+                            .filter(|percent| (75..=200).contains(percent))
+                            .ok_or_else(|| {
+                                anyhow!("Page zoom must be an integer from 75 to 200")
+                            })?;
+                        Command::PageZoom(id, percent as u16)
                     }
                     Some("resize") => {
                         let size: Options = serde_json::from_value(

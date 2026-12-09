@@ -1,4 +1,4 @@
-//! User-selected UTF-8 files, via the desktop portal. No application paths.
+//! User-selected files via the desktop portal. The picker can return a selected path.
 use anyhow::{Result, anyhow, ensure};
 use futures_lite::{StreamExt, future};
 use serde_json::{Value, json};
@@ -108,6 +108,30 @@ fn validate(request: &Value) -> Result<()> {
                     && !name.contains(['/', '\\', '\0'])
                     && !matches!(name, "." | ".."),
                 "Invalid suggested file name"
+            );
+        }
+        Some("pick" | "pick-file" | "pick-folder") => {
+            if request["action"] == "pick" {
+                ensure!(
+                    request["name"].as_str().is_some_and(|name| {
+                        if let Some(extension) = name.strip_prefix("*.") {
+                            return !extension.is_empty()
+                                && extension.len() <= 32
+                                && extension.bytes().all(|byte| byte.is_ascii_alphanumeric());
+                        }
+                        !name.is_empty()
+                            && name.len() <= 255
+                            && !matches!(name, "." | "..")
+                            && !name.contains(['/', '\\', '\0', '*', '?', '[', ']'])
+                    }),
+                    "Expected an exact file name or a single extension for the picker"
+                );
+            }
+            ensure!(
+                request["directory"].as_str().is_none_or(|directory| {
+                    Path::new(directory).is_absolute() && !directory.contains('\0')
+                }),
+                "Invalid file picker starting directory"
             );
         }
         _ => return Err(anyhow!("Unknown file action")),
@@ -273,6 +297,9 @@ async fn operate(task: &Task) -> Result<Value> {
     .await?;
     let mut signals = handle.receive_signal("Response").await?;
     let save = task.request["action"] == "save";
+    let pick_folder = task.request["action"] == "pick-folder";
+    let pick_file = task.request["action"] == "pick-file";
+    let pick = pick_folder || pick_file || task.request["action"] == "pick";
     let portal = zbus::Proxy::new(
         &connection,
         PORTAL,
@@ -285,7 +312,7 @@ async fn operate(task: &Task) -> Result<Value> {
         ("multiple", DbusValue::from(false)),
         ("modal", DbusValue::from(true)),
     ]);
-    if save {
+    let title = if save {
         options.insert(
             "current_name",
             DbusValue::from(
@@ -294,21 +321,42 @@ async fn operate(task: &Task) -> Result<Value> {
                     .ok_or_else(|| anyhow!("File name unavailable"))?,
             ),
         );
-    }
+        "Save text file".to_owned()
+    } else if pick {
+        if let Some(directory) = task.request["directory"].as_str() {
+            let mut bytes = directory.as_bytes().to_vec();
+            bytes.push(0);
+            options.insert("current_folder", DbusValue::from(bytes));
+        }
+        if pick_folder {
+            options.insert("directory", DbusValue::from(true));
+            "Open folder".to_owned()
+        } else if pick_file {
+            "Open file".to_owned()
+        } else {
+            let name = task.request["name"]
+                .as_str()
+                .ok_or_else(|| anyhow!("File name unavailable"))?;
+            let extension = name.strip_prefix("*.");
+            let label = extension.map_or_else(|| name.to_owned(), |ext| format!(".{ext} files"));
+            options.insert(
+                "filters",
+                DbusValue::from(vec![(label, vec![(0u32, name)])]),
+            );
+            extension.map_or_else(
+                || format!("Select {name}"),
+                |ext| format!("Select a .{ext} file"),
+            )
+        }
+    } else {
+        "Open text file".to_owned()
+    };
     let chosen = future::race(
         async {
             let actual: OwnedObjectPath = portal
                 .call(
                     if save { "SaveFile" } else { "OpenFile" },
-                    &(
-                        task.parent.as_str(),
-                        if save {
-                            "Save text file"
-                        } else {
-                            "Open text file"
-                        },
-                        options,
-                    ),
+                    &(task.parent.as_str(), title.as_str(), options),
                 )
                 .await?;
             if actual.as_str() != path {
@@ -360,6 +408,12 @@ async fn operate(task: &Task) -> Result<Value> {
         return Ok(Value::Null);
     };
     ensure!(task.cancel.try_recv().is_err(), "File request cancelled");
+    if pick {
+        let path = path
+            .to_str()
+            .ok_or_else(|| anyhow!("Selected path is not UTF-8"))?;
+        return Ok(json!({"path":path}));
+    }
     let name = path
         .file_name()
         .ok_or_else(|| anyhow!("Selected file name missing"))?
