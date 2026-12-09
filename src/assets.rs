@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use net::fetch::methods::Data;
 use serde::Deserialize;
 use servo::protocol_handler::{
     DoneChannel, FetchContext, ProtocolHandler, Request, ResourceFetchTiming, Response,
@@ -305,7 +306,7 @@ impl ProtocolHandler for DesktopAssets {
     fn load<'a>(
         &'a self,
         request: &'a mut Request,
-        _: &mut DoneChannel,
+        done: &mut DoneChannel,
         _: &FetchContext,
     ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
         let url = request.current_url();
@@ -332,7 +333,21 @@ impl ProtocolHandler for DesktopAssets {
                 http::HeaderValue::from_static("application/octet-stream"),
             );
             if let Some(bytes) = bytes {
-                *response.body.lock() = ResponseBody::Done(bytes);
+                response
+                    .headers
+                    .insert(http::header::CONTENT_LENGTH, bytes.len().into());
+                if request.integrity_metadata.is_empty() {
+                    // Transfer the Bytes owner to Fetch. Its data task retains
+                    // the mapping or the pipe allocation for as long as needed.
+                    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+                    let _ = sender.send(Data::Payload(bytes));
+                    let _ = sender.send(Data::Done);
+                    *done = Some((sender, receiver));
+                    *response.body.lock() = ResponseBody::Done(Vec::new());
+                } else {
+                    // Servo's integrity checker still reads the buffered body.
+                    *response.body.lock() = ResponseBody::Done(bytes.to_vec());
+                }
             } else {
                 response.status = http::StatusCode::NOT_FOUND.into();
                 *response.body.lock() = ResponseBody::Done(Vec::new());

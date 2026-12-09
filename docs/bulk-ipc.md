@@ -38,7 +38,11 @@ backend is trusted native app code and must relinquish write access to file
 snapshots before sending them. File mode is a snapshot of the supplied bytes,
 with no persistence or fsync guarantee.
 
-Mappings avoid moving bulk data through the process pipe. Creating the
-snapshot from an existing buffer still copies bytes, and Servo consumes an
-owned response buffer. Report native IPC time and renderer-visible time
+Mappings avoid moving bulk data through the process pipe. Weber retains the
+read-only view and hands its owning Bytes buffer to Servo's Fetch channel
+without copying the mapped bytes. The pipe path hands over its receiving
+buffer the same way. Requests with subresource integrity metadata still use
+Servo's buffered integrity validation path. Creating the snapshot from an
+existing buffer, consuming the response in JavaScript and decoding to editor
+text may allocate and copy. Report IPC time and actual editor display time
 separately when measuring this path.

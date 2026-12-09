@@ -1,4 +1,5 @@
 use crate::Transport;
+use bytes::Bytes;
 use std::{
     io::{self, Write},
     os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
@@ -75,7 +76,7 @@ impl Publisher {
 
 pub struct Receiver(Option<OwnedHandle>);
 impl Receiver {
-    pub fn receive(&self, _: u64, _: Transport, handle: u64, length: usize) -> io::Result<Vec<u8>> {
+    pub fn receive(&self, _: u64, _: Transport, handle: u64, length: usize) -> io::Result<Bytes> {
         let child = self.0.as_ref().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotConnected,
@@ -108,9 +109,7 @@ impl Receiver {
         }
         let mapping = unsafe { OwnedHandle::from_raw_handle(local) };
         let view = View::map(&mapping, FILE_MAP_READ, length)?;
-        // SAFETY: A successful read-only view covers the requested length
-        // and stays mapped through the copy.
-        Ok(unsafe { std::slice::from_raw_parts(view.0.Value.cast(), length) }.to_vec())
+        Ok(Bytes::from_owner(ReadView { view, length }))
     }
 }
 
@@ -141,5 +140,23 @@ impl Drop for View {
     fn drop(&mut self) {
         // SAFETY: The view is live and our RAII wrapper unmaps it exactly once.
         unsafe { UnmapViewOfFile(self.0) };
+    }
+}
+
+struct ReadView {
+    view: View,
+    length: usize,
+}
+
+// SAFETY: The receiver constructs this only with a read-only section view.
+// The initialized snapshot is immutable and Windows allows a mapped view to
+// be read and unmapped from any thread in the receiving process.
+unsafe impl Send for ReadView {}
+
+impl AsRef<[u8]> for ReadView {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: MapViewOfFile validated the full length. The owned view
+        // remains live for this borrow and no writer retains the snapshot.
+        unsafe { std::slice::from_raw_parts(self.view.0.Value.cast(), self.length) }
     }
 }

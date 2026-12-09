@@ -9496,6 +9496,7 @@ dependencies = [
 name = "weber-ipc"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "libc",
  "memmap2",
  "rustix 1.1.5",
@@ -9514,6 +9515,7 @@ dependencies = [
  "async-io",
  "atomic_refcell",
  "block2 0.6.2",
+ "bytes",
  "calloop 0.14.5",
  "calloop-wayland-source 0.4.1",
  "cxx",
@@ -9534,7 +9536,9 @@ dependencies = [
  "serde_json",
  "servo",
  "servo-base",
+ "servo-net",
  "sha2 0.10.9",
+ "tokio",
  "url",
  "wayland-client",
  "wayland-protocols",

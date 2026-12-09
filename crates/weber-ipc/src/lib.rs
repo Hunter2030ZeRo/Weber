@@ -1,4 +1,5 @@
 //! Native application backend bulk replies for Weber protocol v1.
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::process::{Child, Command};
@@ -97,15 +98,20 @@ impl Publisher {
 }
 
 impl Receiver {
-    /// Validate frame bounds before allocating or mapping, and copy the bytes
-    /// into an owned buffer while the mapping or pipe is live.
+    /// Receive into a Vec for callers that require an owned, writable buffer.
     pub fn receive(&self, frame: Frame, input: &mut impl Read) -> io::Result<Vec<u8>> {
+        self.receive_bytes(frame, input).map(|bytes| bytes.into())
+    }
+
+    /// Validate frame bounds before allocating or mapping. Mapped data stays
+    /// read-only and its view remains alive until the last Bytes owner drops.
+    pub fn receive_bytes(&self, frame: Frame, input: &mut impl Read) -> io::Result<Bytes> {
         validate_length(frame.length)?;
         match (frame.transport, frame.handle) {
             (Transport::Pipe, None) => {
                 let mut bytes = vec![0; frame.length];
                 input.read_exact(&mut bytes)?;
-                Ok(bytes)
+                Ok(Bytes::from(bytes))
             }
             (Transport::Shared | Transport::File, Some(handle)) if frame.length > 0 => self
                 .0

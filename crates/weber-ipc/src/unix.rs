@@ -1,4 +1,5 @@
 use crate::Transport;
+use bytes::Bytes;
 use memmap2::MmapOptions;
 use rustix::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -111,7 +112,7 @@ impl Receiver {
         transport: Transport,
         handle: u64,
         length: usize,
-    ) -> io::Result<Vec<u8>> {
+    ) -> io::Result<Bytes> {
         let socket = self.0.as_ref().ok_or_else(invalid_handle)?;
         let mut payload = [0; 8];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
@@ -154,7 +155,7 @@ impl Receiver {
         // Other mappings are private, unlinked snapshots whose trusted native
         // producer relinquishes write access before sending the descriptor.
         let mapping = unsafe { MmapOptions::new().len(length).map(&file)? };
-        Ok(mapping.to_vec())
+        Ok(Bytes::from_owner(mapping))
     }
 }
 

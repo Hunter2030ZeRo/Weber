@@ -13,6 +13,7 @@ aot = ["dep:cxx", "dep:cxx-build"]
 layer-shell = ["dep:wayland-protocols-wlr", "dep:calloop", "dep:calloop-wayland-source"]
 
 [dependencies]
+bytes = "1"
 cxx = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,6 +24,8 @@ log = "0.4"
 directories-next = "2"
 http = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+servo-net = { path = "vendor/servo/components/net" }
+tokio = { version = "1", features = ["sync"] }
 servo-base = { path = "vendor/servo/components/shared/base" }
 servo = { path = "vendor/servo/components/servo", default-features = false, features = ["bundled", "js_jit", "subtlecrypto"] }
 url = "2"

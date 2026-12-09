@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, anyhow, ensure};
+use bytes::Bytes;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -25,7 +26,7 @@ struct Blob {
     owner: u64,
     created: Instant,
     token: String,
-    bytes: Option<Vec<u8>>,
+    bytes: Option<Bytes>,
 }
 struct Pending {
     owner: u64,
@@ -265,7 +266,7 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
                     ensure!(bulk, "Backend did not negotiate bulk replies");
                     let frame: weber_ipc::Frame = serde_json::from_value(reply)?;
                     let transport = frame.transport;
-                    let data = bulk_receiver.receive(frame, &mut reader);
+                    let data = bulk_receiver.receive_bytes(frame, &mut reader);
                     // A truncated pipe payload leaves no safe frame boundary.
                     let data = if transport == weber_ipc::Transport::Pipe {
                         Ok(data?)
@@ -597,7 +598,7 @@ fn accept_blob(
     state: &Mutex<State>,
     id: u64,
     transport: weber_ipc::Transport,
-    data: std::io::Result<Vec<u8>>,
+    data: std::io::Result<Bytes>,
 ) -> Result<()> {
     let mut state = state
         .lock()
@@ -631,7 +632,7 @@ fn accept_blob(
     Ok(())
 }
 
-pub(crate) fn take_blob(token: &str) -> Option<Vec<u8>> {
+pub(crate) fn take_blob(token: &str) -> Option<Bytes> {
     let slot = BACKEND.lock().ok()?;
     let mut state = slot.as_ref()?.state.lock().ok()?;
     let blob = state.blob.as_ref()?;
