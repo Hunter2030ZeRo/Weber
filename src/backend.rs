@@ -18,6 +18,15 @@ pub(crate) const PROTOCOL_VERSION: u64 = 1;
 const MAX_REPLY: usize = 1024 * 1024;
 const MAX_REQUEST: usize = 48 * 1024;
 const MAX_PENDING: usize = 128;
+const BLOB_TTL: Duration = Duration::from_secs(65);
+
+struct Blob {
+    id: u64,
+    owner: u64,
+    created: Instant,
+    token: String,
+    bytes: Option<Vec<u8>>,
+}
 struct Pending {
     owner: u64,
     created: Instant,
@@ -32,6 +41,7 @@ struct State {
     event_bytes: usize,
     delivering: BTreeMap<u64, (u64, bool)>,
     ended: BTreeSet<u64>,
+    blob: Option<Blob>,
 }
 struct Bridge {
     child: Child,
@@ -40,6 +50,7 @@ struct Bridge {
     state: Arc<Mutex<State>>,
     capability: String,
     runtime: String,
+    bulk: bool,
     next: u64,
 }
 impl Drop for Bridge {
@@ -143,6 +154,9 @@ pub fn close_window(owner: u64) {
                 .writes
                 .try_send(json!({ "op": "cancel", "id": id }).to_string());
         }
+        if state.blob.as_ref().is_some_and(|blob| blob.owner == owner) {
+            state.blob.take();
+        }
         state.delivering.remove(&owner);
         state.events.retain(|(candidate, _)| *candidate != owner);
         state.event_bytes = state
@@ -187,8 +201,10 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    let bulk_setup = weber_ipc::HostSetup::prepare(&mut command);
     let (mut child, lifetime) = crate::platform::process::start_backend(&mut command)
         .context("Starting application backend")?;
+    let bulk_receiver = bulk_setup.connect(&child);
     let input = child
         .stdin
         .take()
@@ -206,9 +222,10 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
         event_bytes: 0,
         delivering: BTreeMap::new(),
         ended: BTreeSet::new(),
+        blob: None,
     }));
     let (writes, receive) = mpsc::sync_channel::<String>(MAX_PENDING);
-    let (ready, hello) = mpsc::sync_channel::<Result<String, String>>(1);
+    let (ready, hello) = mpsc::sync_channel::<Result<(String, bool), String>>(1);
     let writer_state = state.clone();
     std::thread::spawn(move || {
         let mut input = input;
@@ -235,14 +252,34 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
             let version = first["runtime"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Backend runtime version missing"))?;
+            let bulk = first["bulk"] == weber_ipc::VERSION;
             ready
-                .send(Ok(version.to_owned()))
+                .send(Ok((version.to_owned(), bulk)))
                 .map_err(|_| anyhow!("Backend startup abandoned"))?;
             loop {
                 let reply = packet(&mut reader)?;
                 let id = reply["id"]
                     .as_u64()
                     .ok_or_else(|| anyhow!("Backend response id missing"))?;
+                if reply["kind"] == "blob" {
+                    ensure!(bulk, "Backend did not negotiate bulk replies");
+                    let frame: weber_ipc::Frame = serde_json::from_value(reply)?;
+                    let transport = frame.transport;
+                    let data = bulk_receiver.receive(frame, &mut reader);
+                    // A truncated pipe payload leaves no safe frame boundary.
+                    let data = if transport == weber_ipc::Transport::Pipe {
+                        Ok(data?)
+                    } else {
+                        data
+                    };
+                    #[cfg(windows)]
+                    if transport != weber_ipc::Transport::Pipe {
+                        let _ = reader_writes
+                            .try_send(json!({ "op": "blob.release", "id": id }).to_string());
+                    }
+                    accept_blob(&reader_state, id, transport, data)?;
+                    continue;
+                }
                 if reply["kind"] == "event" || reply["kind"] == "end" {
                     ensure!(
                         if reply["kind"] == "event" {
@@ -302,6 +339,13 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
                 let mut shared = reader_state
                     .lock()
                     .map_err(|_| anyhow!("Backend state poisoned"))?;
+                if shared
+                    .blob
+                    .as_ref()
+                    .is_some_and(|blob| blob.id == id && blob.bytes.is_none())
+                {
+                    shared.blob.take();
+                }
                 if let Some(call) = shared.pending.get_mut(&id) {
                     call.result = Some(reply);
                 }
@@ -320,11 +364,12 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
         state,
         capability,
         runtime: String::new(),
+        bulk: false,
         next: 1,
     };
-    bridge.runtime = hello
+    (bridge.runtime, bridge.bulk) = hello
         .recv_timeout(Duration::from_secs(5))
-        .context("Bun backend startup timeout")?
+        .context("Application backend startup timeout")?
         .map_err(anyhow::Error::msg)?;
     *slot = Some(bridge);
     Ok(Guard)
@@ -344,6 +389,7 @@ fn packet(reader: &mut BufReader<std::process::ChildStdout>) -> Result<Value> {
 fn fail(state: &Mutex<State>, message: String) {
     if let Ok(mut state) = state.lock() {
         state.alive = false;
+        state.blob.take();
         state.failure = message.clone();
         let subscriptions = state.subscriptions.clone();
         for (id, owner) in subscriptions {
@@ -382,7 +428,7 @@ pub fn exchange(payload: &str) -> String {
         let mut slot = BACKEND.lock().map_err(|_| anyhow!("Backend lock failed"))?;
         let bridge = slot
             .as_mut()
-            .ok_or_else(|| anyhow!("This application has no Bun backend"))?;
+            .ok_or_else(|| anyhow!("This application has no backend"))?;
         let mut state = bridge
             .state
             .lock()
@@ -390,8 +436,15 @@ pub fn exchange(payload: &str) -> String {
         state
             .pending
             .retain(|_, call| call.created.elapsed() < Duration::from_secs(65));
+        if state
+            .blob
+            .as_ref()
+            .is_some_and(|blob| blob.created.elapsed() >= BLOB_TTL)
+        {
+            state.blob.take();
+        }
         match request["op"].as_str() {
-            Some("call" | "subscribe") => {
+            Some("call" | "subscribe" | "blob") => {
                 ensure!(state.alive, "{}", state.failure);
                 let method = request["method"]
                     .as_str()
@@ -415,9 +468,32 @@ pub fn exchange(payload: &str) -> String {
                 );
                 let id = bridge.next;
                 bridge.next += 1;
-                let line = serde_json::to_string(
-                    &json!({ "op": request["op"], "id": id, "method": method, "params": request.get("params").unwrap_or(&Value::Null) }),
-                )?;
+                let owner = crate::native::current_id();
+                let created = Instant::now();
+                let mut message = json!({ "op": request["op"], "id": id, "method": method, "params": request.get("params").unwrap_or(&Value::Null) });
+                if request["op"] == "blob" {
+                    ensure!(
+                        bridge.bulk && crate::assets::application().is_some(),
+                        "Backend bulk replies unavailable"
+                    );
+                    if state.blob.is_some() {
+                        return Ok(json!({ "ok": false, "error": {
+                            "name": "BackendBulkBusy", "message": "A bulk reply is already pending"
+                        } }));
+                    }
+                    let transport: weber_ipc::Transport =
+                        serde_json::from_value(request["transport"].clone())?;
+                    message["op"] = "call".into();
+                    message["blob"] = serde_json::to_value(transport)?;
+                    state.blob = Some(Blob {
+                        id,
+                        owner,
+                        created,
+                        token: random_capability()?,
+                        bytes: None,
+                    });
+                }
+                let line = message.to_string();
                 if request["op"] == "subscribe" {
                     ensure!(
                         state.subscriptions.len() < 64,
@@ -428,8 +504,8 @@ pub fn exchange(payload: &str) -> String {
                     state.pending.insert(
                         id,
                         Pending {
-                            owner: crate::native::current_id(),
-                            created: Instant::now(),
+                            owner,
+                            created,
                             result: None,
                         },
                     );
@@ -437,6 +513,9 @@ pub fn exchange(payload: &str) -> String {
                 if let Err(error) = bridge.writes.try_send(line) {
                     state.pending.remove(&id);
                     state.subscriptions.remove(&id);
+                    if state.blob.as_ref().is_some_and(|blob| blob.id == id) {
+                        state.blob.take();
+                    }
                     return Err(anyhow!("Backend write queue unavailable: {error}"));
                 }
                 Ok(json!({ "ok": true, "id": id }))
@@ -449,6 +528,10 @@ pub fn exchange(payload: &str) -> String {
                     .pending
                     .get_mut(&id)
                     .ok_or_else(|| anyhow!("Unknown backend request"))?;
+                ensure!(
+                    call.owner == crate::native::current_id(),
+                    "Unknown backend request"
+                );
                 if let Some(result) = call.result.take() {
                     state.pending.remove(&id);
                     return Ok(result);
@@ -460,7 +543,26 @@ pub fn exchange(payload: &str) -> String {
                 let id = request["id"]
                     .as_u64()
                     .ok_or_else(|| anyhow!("Backend request id required"))?;
+                let owner = crate::native::current_id();
+                ensure!(
+                    !state
+                        .pending
+                        .get(&id)
+                        .is_some_and(|call| call.owner != owner)
+                        && !state
+                            .subscriptions
+                            .get(&id)
+                            .is_some_and(|&window| window != owner)
+                        && !state
+                            .blob
+                            .as_ref()
+                            .is_some_and(|blob| blob.id == id && blob.owner != owner),
+                    "Unknown backend request"
+                );
                 state.pending.remove(&id);
+                if state.blob.as_ref().is_some_and(|blob| blob.id == id) {
+                    state.blob.take();
+                }
                 state.subscriptions.remove(&id);
                 state.ended.remove(&id);
                 state
@@ -477,7 +579,7 @@ pub fn exchange(payload: &str) -> String {
                 Ok(json!({ "ok": true }))
             }
             Some("status") => Ok(
-                json!({ "ok": true, "alive": state.alive, "pid": bridge.child.id(), "runtime": bridge.runtime, "pending": state.pending.len() }),
+                json!({ "ok": true, "alive": state.alive, "pid": bridge.child.id(), "runtime": bridge.runtime, "pending": state.pending.len(), "bulk": if bridge.bulk && crate::assets::application().is_some() { weber_ipc::VERSION } else { 0 } }),
             ),
             _ => Err(anyhow!("Unknown backend operation")),
         }
@@ -489,4 +591,56 @@ pub fn exchange(payload: &str) -> String {
         }
     };
     reply.to_string()
+}
+
+fn accept_blob(
+    state: &Mutex<State>,
+    id: u64,
+    transport: weber_ipc::Transport,
+    data: std::io::Result<Vec<u8>>,
+) -> Result<()> {
+    let mut state = state
+        .lock()
+        .map_err(|_| anyhow!("Backend state poisoned"))?;
+    let Some(blob) = state
+        .blob
+        .as_mut()
+        .filter(|blob| blob.id == id && blob.bytes.is_none())
+    else {
+        return Ok(());
+    };
+    let reply = match data {
+        Ok(bytes) => {
+            let length = bytes.len();
+            blob.bytes = Some(bytes);
+            json!({ "id": id, "ok": true, "result": {
+                "token": blob.token, "length": length, "transport": transport,
+                "ipcMicros": blob.created.elapsed().as_micros() as u64
+            } })
+        }
+        Err(error) => {
+            state.blob.take();
+            json!({ "id": id, "ok": false, "error": {
+                "name": "BackendMappingError", "message": error.to_string()
+            } })
+        }
+    };
+    if let Some(call) = state.pending.get_mut(&id) {
+        call.result = Some(reply);
+    }
+    Ok(())
+}
+
+pub(crate) fn take_blob(token: &str) -> Option<Vec<u8>> {
+    let slot = BACKEND.lock().ok()?;
+    let mut state = slot.as_ref()?.state.lock().ok()?;
+    let blob = state.blob.as_ref()?;
+    if blob.created.elapsed() >= BLOB_TTL {
+        state.blob.take();
+        return None;
+    }
+    if blob.token != token || blob.bytes.is_none() {
+        return None;
+    }
+    state.blob.take()?.bytes
 }

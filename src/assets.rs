@@ -311,6 +311,34 @@ impl ProtocolHandler for DesktopAssets {
         let url = request.current_url();
         let mut response =
             Response::new(url.clone(), ResourceFetchTiming::new(request.timing_type()));
+        if let Some(token) = url.path().strip_prefix("/.weber/bulk/") {
+            let bytes = (application()
+                .is_some_and(|app| url.host_str() == Some(app.origin_host()))
+                && request.method == http::Method::GET
+                && token.len() == 64
+                && request
+                    .headers
+                    .get("x-weber-backend")
+                    .and_then(|header| header.to_str().ok())
+                    .is_some_and(crate::backend::authorized))
+            .then(|| crate::backend::take_blob(token))
+            .flatten();
+            response.headers.insert(
+                http::header::CACHE_CONTROL,
+                http::HeaderValue::from_static("no-store"),
+            );
+            response.headers.insert(
+                http::header::CONTENT_TYPE,
+                http::HeaderValue::from_static("application/octet-stream"),
+            );
+            if let Some(bytes) = bytes {
+                *response.body.lock() = ResponseBody::Done(bytes);
+            } else {
+                response.status = http::StatusCode::NOT_FOUND.into();
+                *response.body.lock() = ResponseBody::Done(Vec::new());
+            }
+            return Box::pin(std::future::ready(response));
+        }
         let asset = if application().is_some_and(|app| url.host_str() == Some(app.origin_host())) {
             application_asset(url.path())
         } else {

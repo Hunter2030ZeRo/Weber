@@ -1,5 +1,17 @@
 export type BackendValue = null | boolean | number | string | BackendValue[] | { [key: string]: BackendValue };
 export interface InvokeOptions { timeoutMs?: number }
+export type BulkTransport = 'pipe' | 'shared' | 'file';
+export interface BulkReply {
+  bytes: ArrayBuffer;
+  transport: BulkTransport;
+  ipcMicros: number;
+}
+interface BlobOffer {
+  token: string;
+  length: number;
+  transport: BulkTransport;
+  ipcMicros: number;
+}
 declare global { var weberBackendTransport: undefined | ((request: string) => string); }
 
 function encode(value: unknown): string {
@@ -41,16 +53,49 @@ function poll() {
   }
   schedule();
 }
-/** Calls a named method on the application backend. */
-export function invoke<T extends BackendValue = BackendValue>(method: string, params: BackendValue = null, options: InvokeOptions = {}): Promise<T> {
-  return new Promise((resolve, reject) => {
-    try {
-      const timeoutMs = options.timeoutMs ?? 30000;
-      if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000) throw new RangeError('Backend timeout must be 1..60000ms');
-      const { id } = transport({ op: 'call', method, params });
-      waiting.set(id, { resolve: value => resolve(value as T), reject, deadline: performance.now() + timeoutMs }); schedule();
-    } catch (error) { reject(error); }
+function request<T>(message: Record<string, unknown>, timeoutMs = 30000): { id: number; result: Promise<T> } {
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000) throw new RangeError('Backend timeout must be 1..60000ms');
+  const { id } = transport(message);
+  const result = new Promise<T>((resolve, reject) => {
+    waiting.set(id, { resolve: value => resolve(value as T), reject, deadline: performance.now() + timeoutMs });
+    schedule();
   });
+  return { id, result };
+}
+
+/** Calls a named method on the application backend. */
+export async function invoke<T extends BackendValue = BackendValue>(method: string, params: BackendValue = null, options: InvokeOptions = {}): Promise<T> {
+  return request<T>({ op: 'call', method, params }, options.timeoutMs).result;
+}
+
+/** Reads binary data from an idempotent backend method in a packaged app. */
+export async function invokeBlob(
+  method: string,
+  params: BackendValue = null,
+  options: InvokeOptions & { transport?: BulkTransport } = {},
+): Promise<BulkReply> {
+  if (transport({ op: 'status' }).bulk !== 1) throw new Error('Backend bulk replies unavailable');
+  const capability = document.querySelector('meta[name="weber-backend"]')?.getAttribute('content');
+  if (!capability) throw new Error('This application has no backend connection');
+  const requested = options.transport ?? 'shared';
+  for (const mode of requested === 'pipe' ? [requested] : [requested, 'pipe']) {
+    const { id, result } = request<BlobOffer>({ op: 'blob', method, params, transport: mode }, options.timeoutMs);
+    try {
+      const offer = await result;
+      const response = await fetch('/.weber/bulk/' + offer.token, {
+        cache: 'no-store', headers: { 'x-weber-backend': capability },
+        signal: AbortSignal.timeout(options.timeoutMs ?? 30000),
+      });
+      if (!response.ok) throw new Error('Backend bulk reply expired');
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength !== offer.length) throw new Error('Backend bulk reply was truncated');
+      return { bytes, transport: offer.transport, ipcMicros: offer.ipcMicros };
+    } catch (error) {
+      try { transport({ op: 'cancel', id }); } catch { /* Preserve the original failure. */ }
+      if (mode === 'pipe' || !(error instanceof Error) || error.name !== 'BackendMappingError') throw error;
+    }
+  }
+  throw new Error('Backend bulk reply failed');
 }
 
 export interface SubscriptionOptions { onError?(error: Error): void; onEnd?(): void }

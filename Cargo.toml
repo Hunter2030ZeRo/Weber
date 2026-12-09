@@ -27,6 +27,7 @@ servo-base = { path = "vendor/servo/components/shared/base" }
 servo = { path = "vendor/servo/components/servo", default-features = false, features = ["bundled", "js_jit", "subtlecrypto"] }
 url = "2"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+weber-ipc = { path = "crates/weber-ipc" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-channel = "2"

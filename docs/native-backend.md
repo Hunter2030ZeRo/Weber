@@ -70,7 +70,5 @@ queues, and checks the per-application capability before forwarding UI calls.
 The sample counter sends updates in response to state changes and removes
 subscriptions when cancelled.
 
-[The transport policy](transport-policy.md) applies to the platform as a whole.
-It specifies pipes for bounded control traffic and reserves shared memory or
-file mappings for larger data where appropriate. The protocol v1 bridge shipped
-here uses pipes. It does not negotiate or transfer shared-memory handles.
+The [bulk reply extension](bulk-ipc.md) adds optional shared memory, file
+mapping and binary pipe replies for native backends.

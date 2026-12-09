@@ -40,6 +40,7 @@ fn main() -> Result<()> {
         info["sdkWorkflowVersion"] = env!("CARGO_PKG_VERSION").into();
         info["bunBackendProtocol"] = backend::PROTOCOL_VERSION.into();
         info["nativeBackendProtocol"] = backend::PROTOCOL_VERSION.into();
+        info["bulkBackendProtocol"] = weber_ipc::VERSION.into();
         info["preciseScrollPacingProtocol"] = 1.into();
         info["aotAvailable"] = cfg!(feature = "aot").into();
         info["layerShellProbe"] = cfg!(feature = "layer-shell").into();

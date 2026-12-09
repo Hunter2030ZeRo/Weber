@@ -1,8 +1,8 @@
 # Process boundaries and data transport
 
-Approved direction, 2026-11-09. This is the transport policy for subsequent
-framework work; the existing JSON backend protocol has not been replaced by a
-shared-memory implementation.
+The application backend keeps protocol v1 JSON control messages on private
+pipes. A negotiated bulk reply extension delivers binary data alongside it.
+See [bulk replies](bulk-ipc.md) for transport semantics and platform details.
 
 | Boundary / data | Preferred path |
 | --- | --- |
@@ -17,11 +17,9 @@ or runtime compatibility. Do not remove a justified boundary merely to reduce a
 message count. A memory mapping alone does not establish safe sharing or zero
 copy across every JS/runtime/GPU boundary.
 
-For the future isolated transport, prefer establishing shared-region handles at
-process startup, then referring to bounded slices through the control pipes.
-Platform-specific handle creation/transfer must stay behind a common contract;
-Linux-only mechanisms must not leak into application JS APIs. Dynamic handle
-transfer still needs a concrete platform design before implementation.
+Establish the private handle channel at backend startup. A transfer uses a
+single bounded snapshot and a request ID to associate the handle with its control
+message. The SDK exposes the same transport options across desktop platforms.
 
 Every region needs an owner, capacity, access permissions and generation; slice
 offsets and lengths must be checked against the mapped capacity. Define the
