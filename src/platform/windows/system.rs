@@ -8,7 +8,7 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-use super::requests::Requests;
+use crate::platform::requests::Requests;
 
 static REQUESTS: Requests<8> = Requests::new();
 

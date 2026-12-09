@@ -22,6 +22,8 @@ export function host(aot = false, project = process.cwd()) {
   const windows = process.platform === 'win32';
   const prepared = checkout && (windows ? [
     'target/package/weber/weber.exe', 'target/release/weber-servo.exe', 'target/debug/weber-servo.exe',
+  ] : process.platform === 'darwin' ? [
+    'target/package/weber/weber', 'target/release/weber-servo', 'target/debug/weber-servo',
   ] : [
   ...(aot ? ['target/package/weber-platform-aot/weber'] : ['target/package/weber-clipboard-jit/weber', 'target/package/weber-foundation-jit/weber', 'target/package/weber-platform-jit/weber']),
   ...(aot ? ['target/package/weber-beta-aot/weber'] : ['target/package/weber-beta-jit/weber']),

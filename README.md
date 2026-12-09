@@ -49,7 +49,7 @@ needed for future Code-OSS/VS Code source ports; compatibility is not yet establ
 | Distribution | Local npm SDK/runtime packages and relocatable Linux application bundles with generated desktop launchers |
 
 **Platform status:** Linux x64 on Wayland is the implemented and tested target.
-Windows x64 has an experimental Win32 backend; native desktop validation is pending. macOS is planned. Weber is a developer alpha;
+Windows x64 and macOS have experimental native backends. Native desktop validation is pending. Weber is a developer alpha;
 the SDK and runtime packages are not published to npm.
 
 Full rich-editor compatibility, accessibility and broader platform integration remain
@@ -186,6 +186,28 @@ Redistributable. Use `WEBER_HOST` with the prepared `weber.exe` and
 and DLLs beside the runtime. The Windows preview uses Win32 clipboard, Common
 Item Dialog and backend Job Objects. Native notifications, surrounding-text
 exchange and the Hermes build are outside this preview.
+
+## Build on macOS
+
+Use Rust, Python, Node.js, pnpm, and the [Servo macOS prerequisites](https://book.servo.org/building/macos.html).
+The preview runs on macOS 13 and later. Build binaries for the architecture of
+the target Mac, then prepare the runtime:
+
+```sh
+bash scripts/bootstrap.sh --prepare-only
+cargo build --locked --release --features webgl2
+python3 scripts/package.py --output target/package/weber
+./target/package/weber/weber --app /path/to/compiled-app
+./target/package/weber/weber https://example.com
+```
+
+Set `WEBER_HOST` to the prepared runtime and run
+`node sdk/cli.mjs package dist MyApp.app --executable-name MyApp` for a Finder
+application. Its `Contents/MacOS/weber` also accepts CLI arguments. The bundle
+contains application files under `Contents/Resources/application`.
+The preview uses AppKit file sheets and the macOS pasteboard with the shared
+Servo rendering path. Native notifications, extended IME surrounding text, and
+Hermes AOT are outside this preview. The development bundle is not notarized.
 
 ## Runtime choices
 

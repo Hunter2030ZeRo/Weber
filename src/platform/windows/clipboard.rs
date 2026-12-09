@@ -13,7 +13,7 @@ use windows_sys::Win32::{
     },
 };
 
-use super::requests::Requests;
+use crate::platform::requests::Requests;
 
 const MAX_TEXT: usize = 262_144;
 const TEXT_FORMAT: u32 = CF_UNICODETEXT as u32;

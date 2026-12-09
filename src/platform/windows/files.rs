@@ -32,8 +32,8 @@ use windows::{
     core::{HRESULT, HSTRING, w},
 };
 
-use super::requests::Requests;
 use crate::files::{read_text, replace_text, validate};
+use crate::platform::requests::Requests;
 
 static REQUESTS: Requests<1> = Requests::new();
 static BUSY: AtomicBool = AtomicBool::new(false);

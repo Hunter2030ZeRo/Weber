@@ -7,7 +7,7 @@ import { copyRuntime } from './runtime-package.mjs';
 import { metadata, check, withTarget, viteConfig, atomicOutput, inside, digest, command, host } from './project.mjs';
 import { projectDependencies } from './framework.mjs';
 import { buildBackend } from './backend-build.mjs';
-import { desktopEntry, validateExecutableName } from './launcher.mjs';
+import { desktopEntry, macosInfoPlist, validateExecutableName } from './launcher.mjs';
 
 async function list(directory) {
   const files = [];
@@ -67,9 +67,11 @@ export async function build(project, destination, aot) {
   console.log(`Application ready (${aot ? 'AOT + JIT' : 'JIT'}): ${destination}`);
 }
 export async function packageApp(source, output, executableName) {
-  if (source === output || inside(source, output) || inside(output, source)) throw new Error('Package output must be separate from compiled app');
   const windows = process.platform === 'win32';
-  if (!windows && process.platform !== 'linux') throw new Error('Application packaging requires Linux or Windows');
+  const macos = process.platform === 'darwin';
+  if (!windows && !macos && process.platform !== 'linux') throw new Error('Application packaging requires Linux, Windows or macOS');
+  if (macos && !output.endsWith('.app')) output += '.app';
+  if (source === output || inside(source, output) || inside(output, source)) throw new Error('Package output must be separate from compiled app');
   const manifest = JSON.parse(await readFile(join(source, 'app.json'), 'utf8'));
   const files = new Map(Object.values(manifest.assets).map(asset => [asset.file, asset.sha256]));
   if (manifest.nativeUnit) files.set(manifest.nativeUnit.file, manifest.nativeUnit.sha256);
@@ -79,27 +81,32 @@ export async function packageApp(source, output, executableName) {
     if (!inside(source, resolve(source, file)) || !inside(canonical, await realpath(join(source, file)))) throw new Error('Invalid package file');
     if (digest(await readFile(join(source, file))) !== hash) throw new Error(`Application file hash mismatch: ${file}`);
   }
-  await atomicOutput(output, 'manifest.json', async staging => {
+  await atomicOutput(output, macos ? 'Contents/MacOS/manifest.json' : 'manifest.json', async staging => {
     const binary = host(Boolean(manifest.nativeUnit));
     const info = JSON.parse((await promisify(execFile)(binary, ['--build-info'])).stdout);
-    if (windows !== (info.targetOs === 'windows')) throw new Error('The runtime target must match the packaging platform');
+    const expected = windows ? 'windows' : macos ? 'macos' : 'linux';
+    if ((info.targetOs ?? 'linux') !== expected) throw new Error('The runtime target must match the packaging platform');
     if (manifest.nativeUnit && info.aotAvailable === false) throw new Error('Selected host has no AOT runtime; set WEBER_HOST to an AOT-enabled host');
     if (info.appIntegrationProtocol !== 1) throw new Error('This SDK alpha requires appIntegrationProtocol 1; select the matching alpha runtime');
     if (!manifest.nativeUnit && !info.sdkWorkflowVersion) throw new Error('Selected host does not support JIT-only app packages; rebuild Weber or set WEBER_HOST');
     if (manifest.backend && info.bunBackendProtocol !== 1) throw new Error('Selected host does not support the Bun backend protocol; rebuild Weber or set WEBER_HOST');
     const supportsExecutable = info.appExecutableProtocol === 1;
-    if (executableName !== undefined && !supportsExecutable) throw new Error('Selected host cannot launch an app-specific executable; rebuild Weber or set WEBER_HOST');
-    const executable = supportsExecutable ? validateExecutableName(executableName ?? `app-${manifest.id}`, windows) : undefined;
-    const desktop = windows ? undefined : desktopEntry(output, manifest, executable);
-    await copyRuntime(binary, staging, info);
-    const app = join(staging, 'application'); await mkdir(app, { recursive: true });
+    if ((executableName !== undefined || macos) && !supportsExecutable) throw new Error('Selected host cannot launch an app-specific executable; rebuild Weber or set WEBER_HOST');
+    const executable = supportsExecutable ? validateExecutableName(executableName ?? `app-${manifest.id}`, windows, macos) : undefined;
+    const contents = macos ? join(staging, 'Contents') : staging;
+    const binaries = macos ? join(contents, 'MacOS') : contents;
+    const resources = macos ? join(contents, 'Resources') : contents;
+    const desktop = windows || macos ? undefined : desktopEntry(output, manifest, executable);
+    await copyRuntime(binary, binaries, info);
+    const app = join(resources, 'application');
+    await mkdir(app, { recursive: true });
     for (const file of ['app.json', ...files.keys()]) { await mkdir(dirname(join(app, file)), { recursive: true }); await cp(join(source, file), join(app, file)); }
     if (executable) {
-      const path = join(staging, 'manifest.json');
+      const path = join(binaries, 'manifest.json');
       const runtime = JSON.parse(await readFile(path, 'utf8'));
       // Keep the existing CLI entry, sharing the executable's disk blocks.
-      const branded = join(staging, executable);
-      const runtimeHost = join(staging, runtimeExecutable());
+      const branded = join(binaries, executable);
+      const runtimeHost = join(binaries, runtimeExecutable());
       await link(runtimeHost, branded).catch(error => {
         if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK', 'EXDEV'].includes(error.code)) throw error;
         return cp(runtimeHost, branded, { force: false, errorOnExist: true });
@@ -107,8 +114,9 @@ export async function packageApp(source, output, executableName) {
       runtime.applicationExecutable = executable;
       await writeFile(path, JSON.stringify(runtime, null, 2) + '\n');
     }
-    const launch = executable ? `./${executable}` : `./${runtimeExecutable()} --app ./application`;
-    await writeFile(join(staging, 'APPLICATION.txt'), `Run ${launch}\n${manifest.nativeUnit ? 'Web comparison: ./weber --app ./application --web\n' : 'SpiderMonkey JIT application; no native AOT module.\n'}`);
+    if (macos) await writeFile(join(contents, 'Info.plist'), macosInfoPlist(manifest, executable));
+    const launch = macos ? `./Contents/MacOS/${executable}` : executable ? `./${executable}` : `./${runtimeExecutable()} --app ./application`;
+    await writeFile(join(resources, 'APPLICATION.txt'), `Run ${launch}\n${manifest.nativeUnit ? 'Web comparison: ./weber --app ./application --web\n' : 'SpiderMonkey JIT application; no native AOT module.\n'}`);
     if (desktop) await writeFile(join(staging, `${manifest.id}.desktop`), desktop);
   });
   console.log(`Relocatable application package: ${output}`);

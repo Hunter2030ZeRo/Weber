@@ -3,7 +3,6 @@ pub(crate) mod files;
 pub(crate) mod fs;
 pub(crate) mod memory;
 pub(crate) mod process;
-mod requests;
 pub(crate) mod system;
 
 use crate::{host::Wake, telemetry::Telemetry};

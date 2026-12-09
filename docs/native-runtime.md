@@ -8,8 +8,9 @@ The shared runtime owns application loading, window lifecycle, Servo rendering,
 and the native and backend protocols. `src/platform/linux/` owns Wayland
 setup, window activation and IME integration, clipboard and desktop portals,
 plus Linux process and filesystem operations. `src/platform/windows/` owns the
-Win32 window integration, clipboard, file dialog and backend job. The backend is selected at
-compile time. The same native host serves installed apps, explicit `--app`
+Win32 window integration, clipboard, file dialog and backend job.
+`src/platform/macos/` owns AppKit activation, pasteboard and file sheets.
+The backend is selected at compile time. The same native host serves installed apps, explicit `--app`
 launches, and URLs.
 
 ## Host choices

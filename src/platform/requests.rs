@@ -10,6 +10,7 @@ use std::{
 };
 
 type Completion = Result<Value, String>;
+type Ticket = (u64, Arc<AtomicBool>, mpsc::SyncSender<Completion>);
 
 struct Pending {
     owner: u64,
@@ -38,11 +39,7 @@ impl<const LIMIT: usize> Requests<LIMIT> {
         }))
     }
 
-    fn add(
-        &self,
-        owner: u64,
-        start: impl FnOnce(Arc<AtomicBool>, mpsc::SyncSender<Completion>) -> Result<()>,
-    ) -> Result<Value> {
+    pub fn reserve(&self, owner: u64) -> Result<Ticket> {
         let mut state = self
             .0
             .lock()
@@ -50,7 +47,6 @@ impl<const LIMIT: usize> Requests<LIMIT> {
         ensure!(state.pending.len() < LIMIT, "Native request limit reached");
         let (send, ready) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
-        start(cancelled.clone(), send)?;
         state.next += 1;
         let id = state.next;
         state.pending.insert(
@@ -58,9 +54,22 @@ impl<const LIMIT: usize> Requests<LIMIT> {
             Pending {
                 owner,
                 ready,
-                cancelled,
+                cancelled: cancelled.clone(),
             },
         );
+        Ok((id, cancelled, send))
+    }
+
+    fn add(
+        &self,
+        owner: u64,
+        start: impl FnOnce(Arc<AtomicBool>, mpsc::SyncSender<Completion>) -> Result<()>,
+    ) -> Result<Value> {
+        let (id, cancelled, send) = self.reserve(owner)?;
+        if let Err(error) = start(cancelled, send) {
+            self.cancel(owner, &json!({"requestId": id}))?;
+            return Err(error);
+        }
         Ok(json!({"id": id}))
     }
 
@@ -71,6 +80,7 @@ impl<const LIMIT: usize> Requests<LIMIT> {
         })
     }
 
+    #[cfg(windows)]
     pub fn spawn(
         &self,
         owner: u64,

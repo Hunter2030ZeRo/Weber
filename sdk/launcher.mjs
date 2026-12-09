@@ -6,7 +6,7 @@ const field = value => value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replac
 const argument = value => '"' + value.replace(/%/g, '%%').replace(/[\\"$`]/g, '\\$&') + '"';
 const reservedNames = new Set(['application', 'lib', 'notices', 'patches', 'manifest.json', 'README.txt',
   'APPLICATION.txt', 'weber', 'weber-servo']);
-export function validateExecutableName(name, windows = false) {
+export function validateExecutableName(name, windows = false, macos = false) {
   if (windows && typeof name === 'string') {
     const stem = name.replace(/\.exe$/i, '');
     if (stem.endsWith('.') || reservedNames.has(stem.toLowerCase()) ||
@@ -18,7 +18,26 @@ export function validateExecutableName(name, windows = false) {
   if (typeof name !== 'string' || !/^[-\w][\w.-]{0,239}$/.test(name) || reservedNames.has(name)) {
     throw new Error('Invalid application executable name');
   }
+  if (macos && (name.endsWith('.') || [...reservedNames].some(reserved => reserved.toLowerCase() === name.toLowerCase()))) {
+    throw new Error('Invalid application executable name');
+  }
   return name;
+}
+export function macosInfoPlist({ id, name, version }, executable) {
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9.-]{1,200}$/.test(id)) throw new Error('Invalid macOS bundle identifier');
+  validateExecutableName(executable, false, true);
+  const escape = value => {
+    if (typeof value !== 'string' || !value || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw new Error('Invalid macOS bundle metadata');
+    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  };
+  const info = {
+    CFBundleIdentifier: id, CFBundleName: name, CFBundleDisplayName: name,
+    CFBundleExecutable: executable, CFBundlePackageType: 'APPL',
+    CFBundleShortVersionString: version, CFBundleVersion: version,
+    LSMinimumSystemVersion: '13.0',
+  };
+  const entries = Object.entries(info).map(([key, value]) => `  <key>${key}</key><string>${escape(value)}</string>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n${entries}\n  <key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n`;
 }
 export function desktopEntry(bundle, app, executable) {
   if (typeof app.id !== 'string' || !/^[\w.-]{1,200}$/.test(app.id) || typeof app.name !== 'string' || !app.name || app.name.length > 1024 || app.name.includes('\0')) throw new Error('Invalid launcher metadata');

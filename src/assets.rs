@@ -134,7 +134,13 @@ pub fn packaged_application(executable: &Path) -> Result<Option<PathBuf>> {
     Ok(manifest
         .application_executable
         .filter(|entry| crate::platform::fs::same_executable_name(name, entry))
-        .map(|_| root.join("application")))
+        .map(|_| {
+            if cfg!(target_os = "macos") && root.ends_with("Contents/MacOS") {
+                root.join("../Resources/application")
+            } else {
+                root.join("application")
+            }
+        }))
 }
 
 fn checked_file(root: &Path, file: &str, hash: &str) -> Result<(PathBuf, Vec<u8>)> {
