@@ -1,0 +1,7 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 32rem; margin: 4rem auto; padding: 0 1.5rem; }
+h1 { font-size: 1.5rem; }
+output { display: block; font-size: 4rem; font-variant-numeric: tabular-nums; margin-block: 1rem; }
+button { font: inherit; padding: .5rem 1rem; }
+p { font-size: .875rem; }

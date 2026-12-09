@@ -17,7 +17,7 @@ function transport(request: Record<string, unknown>) {
   else {
     const call = (globalThis as unknown as { weberHostCall?: (input: string) => string }).weberHostCall;
     const capability = document.querySelector('meta[name="weber-backend"]')?.getAttribute('content');
-    if (!call || !capability) throw new Error('This application has no Bun backend connection');
+    if (!call || !capability) throw new Error('This application has no backend connection');
     response = call(encode({ action: 'backend', capability, request }));
   }
   const result = JSON.parse(response);
@@ -41,7 +41,7 @@ function poll() {
   }
   schedule();
 }
-/** Calls an explicitly exported Bun backend method; this does not add Node globals to the UI. */
+/** Calls a named method on the application backend. */
 export function invoke<T extends BackendValue = BackendValue>(method: string, params: BackendValue = null, options: InvokeOptions = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     try {

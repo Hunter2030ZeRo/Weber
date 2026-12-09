@@ -96,13 +96,27 @@ export async function atomicOutput(destination, marker, work) {
     await rm(backup, { recursive: true, force: true });
   } finally { await rm(staging, { recursive: true, force: true }); }
 }
-export async function init(project, template) {
-  if (!['solid', 'dom', 'react', 'vue', 'svelte', 'angular', 'shell', 'node', 'windows', 'notes', 'workbench'].includes(template)) throw new Error('Template must be solid, dom, react, vue, svelte, angular, shell, node, windows, notes or workbench');
+export async function init(project, template, backend) {
+  if (!['solid', 'dom', 'react', 'vue', 'svelte', 'angular', 'shell', 'node', 'native', 'windows', 'notes', 'workbench'].includes(template)) throw new Error('Template must be solid, dom, react, vue, svelte, angular, shell, node, native, windows, notes or workbench');
   if (existsSync(project)) throw new Error('Project directory already exists');
   if (!checkout && !process.env.WEBER_SDK_SPEC) throw new Error(`This SDK preview is not published: set WEBER_SDK_SPEC=file:/absolute/path/to/weber-sdk-${sdkVersion}.tgz before init`);
-  await cp(join(checkout ? root : sdk, checkout ? 'examples' : 'templates', template), project, { recursive: true, filter: source => !['dist', 'node_modules'].includes(source.split(sep).at(-1)) });
+  const defaultBackend = { node: 'bun', native: 'native' }[template];
+  if (backend && defaultBackend && backend !== defaultBackend) throw new Error(`The ${template} template requires its ${defaultBackend} backend`);
+  const templates = join(checkout ? root : sdk, checkout ? 'examples' : 'templates');
+  const copy = (source, destination) => cp(source, destination, {
+    recursive: true, filter: path => !['dist', 'node_modules', 'target'].includes(path.split(sep).at(-1))
+  });
+  await copy(join(templates, template), project);
+  if (backend && !defaultBackend) {
+    const preset = join(templates, backend === 'bun' ? 'node' : 'native');
+    const { backend: entry } = JSON.parse(await readFile(join(preset, 'weber.json'), 'utf8'));
+    await copy(join(preset, 'backend'), join(project, 'backend'));
+    const manifest = join(project, 'weber.json');
+    const config = JSON.parse(await readFile(manifest, 'utf8'));
+    await writeFile(manifest, JSON.stringify({ ...config, backend: entry }, null, 2) + '\n');
+  }
   const spec = JSON.parse(await readFile(join(sdk, 'defaults.json'), 'utf8'));
-  const framework = template === 'shell' ? 'dom' : ['dom', 'react', 'vue', 'svelte', 'angular'].includes(template) ? template : 'solid';
+  const framework = ['shell', 'native'].includes(template) ? 'dom' : ['dom', 'react', 'vue', 'svelte', 'angular'].includes(template) ? template : 'solid';
   const solid = framework === 'solid';
   const packages = {
     solid: ['solid-js'], dom: [], react: ['react', 'react-dom'], vue: ['vue'], svelte: ['svelte'],
@@ -139,6 +153,6 @@ export async function init(project, template) {
     paths: { '@weber/dom': ['./node_modules/@weber/sdk/dom.d.ts'], '@weber/runtime': ['./node_modules/@weber/sdk/runtime.ts'],
       ...(solid ? { '@weber/solid': ['./node_modules/@weber/sdk/solid.ts'], 'solid-js': ['./node_modules/solid-js'], 'solid-js/*': ['./node_modules/solid-js/*'] } : {}) } }, include: ['src'] }, null, 2));
   if (framework === 'angular') await writeFile(join(project, 'tsconfig.app.json'), JSON.stringify({ extends: './tsconfig.json', compilerOptions: { noEmit: false, outDir: './.angular/out' }, angularCompilerOptions: { strictTemplates: true, strictInjectionParameters: true, strictInputAccessModifiers: true }, include: ['src/**/*.ts'] }, null, 2));
-  await writeFile(join(project, '.gitignore'), 'node_modules/\ndist/\npackage/\n.angular/\n');
+  await writeFile(join(project, '.gitignore'), 'node_modules/\ndist/\npackage/\npackage.app/\nbackend/target/\n.angular/\n');
   console.log(`Created ${template} application: ${project}\nInstall dependencies with npm install, then npm run dev.`);
 }

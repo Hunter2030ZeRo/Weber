@@ -52,7 +52,7 @@ async function buildInto(project, destination, aot) {
   const types = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
   for (const file of await list(destination)) {
     const path = relative(destination, file).split(sep).join('/');
-    if (['app.o', 'app.so', 'backend', 'app.json', 'aot.js', 'aot.js.map', 'build.json'].includes(path)) continue;
+    if (path === backend?.file || ['app.o', 'app.so', 'app.json', 'aot.js', 'aot.js.map', 'build.json'].includes(path)) continue;
     const bytes = await readFile(file);
     if (bytes.length > 16 * 1024 * 1024) throw new Error(`Asset too large: ${path}`);
     manifest.assets['/' + encodeURI(path)] = { file: path, sha256: digest(bytes), mime: types[path.slice(path.lastIndexOf('.'))] ?? 'application/octet-stream' };
@@ -89,7 +89,10 @@ export async function packageApp(source, output, executableName) {
     if (manifest.nativeUnit && info.aotAvailable === false) throw new Error('Selected host has no AOT runtime; set WEBER_HOST to an AOT-enabled host');
     if (info.appIntegrationProtocol !== 1) throw new Error('This SDK alpha requires appIntegrationProtocol 1; select the matching alpha runtime');
     if (!manifest.nativeUnit && !info.sdkWorkflowVersion) throw new Error('Selected host does not support JIT-only app packages; rebuild Weber or set WEBER_HOST');
-    if (manifest.backend && info.bunBackendProtocol !== 1) throw new Error('Selected host does not support the Bun backend protocol; rebuild Weber or set WEBER_HOST');
+    if (manifest.backend) {
+      const protocol = manifest.backend.runtime === 'native' ? info.nativeBackendProtocol : info.bunBackendProtocol;
+      if (protocol !== 1) throw new Error(`Selected host does not support the ${manifest.backend.runtime} backend; rebuild Weber or set WEBER_HOST`);
+    }
     const supportsExecutable = info.appExecutableProtocol === 1;
     if ((executableName !== undefined || macos) && !supportsExecutable) throw new Error('Selected host cannot launch an app-specific executable; rebuild Weber or set WEBER_HOST');
     const executable = supportsExecutable ? validateExecutableName(executableName ?? `app-${manifest.id}`, windows, macos) : undefined;

@@ -11,7 +11,7 @@ export async function dev(project) {
   const { config: application } = await metadata(project);
   const temporary = application.backend ? await mkdtemp(join(tmpdir(), 'weber-backend-dev-')) : undefined;
   let backend;
-  try { if (temporary) backend = await buildBackend(project, application, temporary); }
+  try { if (temporary) backend = await buildBackend(project, application, temporary, { release: false }); }
   catch (error) { if (temporary) await rm(temporary, { recursive: true, force: true }); throw error; }
   const capability = randomBytes(32).toString('hex');
   let server;

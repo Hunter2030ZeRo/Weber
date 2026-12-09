@@ -35,7 +35,8 @@ struct Engine {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Backend {
     runtime: String,
-    bun_version: String,
+    bun_version: Option<String>,
+    protocol: Option<u64>,
     file: String,
     sha256: String,
 }
@@ -212,11 +213,17 @@ pub fn configure_application(root: &Path) -> Result<()> {
         .backend
         .as_ref()
         .map(|backend| -> Result<PathBuf> {
+            let supported = match (
+                backend.runtime.as_str(),
+                &backend.bun_version,
+                backend.protocol,
+            ) {
+                ("bun", Some(version), None) => !version.is_empty() && version.len() <= 100,
+                ("native", None, Some(protocol)) => protocol == crate::backend::PROTOCOL_VERSION,
+                _ => false,
+            };
             ensure!(
-                backend.runtime == "bun"
-                    && !backend.bun_version.is_empty()
-                    && backend.bun_version.len() <= 100
-                    && backend.file == "backend",
+                supported && backend.file == format!("backend{}", std::env::consts::EXE_SUFFIX),
                 "Invalid backend executable metadata"
             );
             let path = root.join(&backend.file).canonicalize()?;
@@ -235,7 +242,11 @@ pub fn configure_application(root: &Path) -> Result<()> {
             route.starts_with('/') && !route.contains(['?', '#']) && file.mime.len() <= 200,
             "Invalid asset route"
         );
-        let (_, bytes) = checked_file(&root, &file.file, &file.sha256)?;
+        let (path, bytes) = checked_file(&root, &file.file, &file.sha256)?;
+        ensure!(
+            backend_path.as_ref() != Some(&path),
+            "Backend executable cannot be served as an application asset"
+        );
         total += bytes.len();
         ensure!(total <= 64 * 1024 * 1024, "Application assets too large");
         http::HeaderValue::from_str(&file.mime)?;

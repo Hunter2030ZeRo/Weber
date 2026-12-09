@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const PROTOCOL_VERSION: u64 = 1;
+
 const MAX_REPLY: usize = 1024 * 1024;
 const MAX_REQUEST: usize = 48 * 1024;
 const MAX_PENDING: usize = 128;
@@ -227,7 +229,7 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
         let result = (|| -> Result<()> {
             let first = packet(&mut reader)?;
             ensure!(
-                first["protocol"] == 1 && first["ready"] == true,
+                first["protocol"] == PROTOCOL_VERSION && first["ready"] == true,
                 "Backend startup failed: {first}"
             );
             let version = first["runtime"]

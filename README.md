@@ -45,7 +45,7 @@ needed for future Code-OSS/VS Code source ports; compatibility is not yet establ
 | Text files | Desktop file chooser, UTF-8 open/save and cancellation through `@weber/sdk/files` |
 | App lifecycle | Visible script errors and async close decisions for unsaved changes |
 | System | Display/theme snapshots, desktop notifications and cancellable external URL handoff |
-| Backend | Optional Bun process with named calls, subscriptions, cancellation and bounded IPC |
+| Backend | Optional Bun or native executable with named calls, subscriptions, cancellation and bounded IPC |
 | Distribution | Local npm SDK/runtime packages and relocatable Linux application bundles with generated desktop launchers |
 
 **Platform status:** Linux x64 on Wayland is the implemented and tested target.
@@ -117,7 +117,7 @@ npm start
 Templates: [`solid`](examples/solid) · [`dom`](examples/dom) ·
 [`react`](examples/react) · [`vue`](examples/vue) ·
 [`svelte`](examples/svelte) · [`angular`](examples/angular) ·
-[`notes`](examples/notes) · [`node`](examples/node) · [`windows`](examples/windows).
+[`notes`](examples/notes) · [`node`](examples/node) · [`native`](examples/native) · [`windows`](examples/windows).
 [`workbench`](examples/workbench) combines documents, window controls and system integration.
 React and Vue use their standard DOM renderers and official Vite plugins. The SDK
 does not install Solid in DOM/React/Vue/Svelte/Angular projects. Svelte uses its
@@ -125,6 +125,9 @@ official Vite plugin; Angular uses the Analog Vite plugin and strict Angular
 template compilation. See [framework integration](docs/frontend-frameworks.md)
 for tested versions, lifecycle integration and limits.
 The `windows` template demonstrates multiple app windows on the current host.
+Use `weber init PROJECT native` for the Rust counter or add `--backend native`
+to a UI template. The native backend uses the same bounded pipe protocol as Bun
+and Vulcan. See the [native backend guide](docs/native-backend.md).
 
 ### 3. Package for distribution
 

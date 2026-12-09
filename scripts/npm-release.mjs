@@ -21,7 +21,7 @@ await atomicOutput(output, 'release.json', async staging => {
   try {
     const sdk = join(work, 'sdk'), runtime = join(work, 'runtime');
     await cp(join(root, 'sdk'), sdk, { recursive: true });
-    await cp(join(root, 'examples'), join(sdk, 'templates'), { recursive: true, filter: path => !['node_modules', 'dist', 'package'].includes(path.split('/').at(-1)) });
+    await cp(join(root, 'examples'), join(sdk, 'templates'), { recursive: true, filter: path => !['node_modules', 'dist', 'package', 'target'].includes(path.split('/').at(-1)) });
     await copyRuntime(binary, runtime, info);
     await writeFile(join(runtime, 'package.json'), JSON.stringify({ name: runtimePackageName, version: sdkVersion, private: true, description: 'Weber experimental Linux Wayland SpiderMonkey runtime', os: ['linux'], cpu: ['x64'], type: 'module', exports: { './package.json': './package.json' }, files: ['weber', 'lib', 'manifest.json', 'notices', 'patches', 'README.txt'] }, null, 2));
     const packages = [];
