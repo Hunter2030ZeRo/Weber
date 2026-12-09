@@ -78,11 +78,7 @@ pub fn browser_profile_directory() -> Result<PathBuf> {
     let directory = Paths::new()?.data.join("browser-profile");
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
+    crate::platform::fs::private_directory(&mut builder);
     builder.create(&directory)?;
     Ok(directory)
 }
@@ -329,11 +325,7 @@ fn read_store(path: &Path) -> Result<BTreeMap<String, Value>> {
     }
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
+    crate::platform::fs::read_regular_file(&mut options);
     let file = match options.open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
@@ -375,11 +367,7 @@ fn write_store(directory: &Path, store: &BTreeMap<String, Value>) -> Result<()> 
     let result = (|| -> Result<()> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
+        crate::platform::fs::private_file(&mut options);
         let mut file = options.open(&temp)?;
         file.write_all(&bytes)?;
         file.sync_all()?;

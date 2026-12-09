@@ -6,29 +6,22 @@
 mod aot;
 mod assets;
 mod backend;
-mod clipboard;
 #[cfg(feature = "aot")]
 mod dom;
-mod files;
 mod host;
 mod input;
 mod json;
-#[cfg(feature = "layer-shell")]
-mod layer;
-mod memory;
 mod native;
-mod portal_parent;
+mod platform;
 mod storage;
-mod system;
 mod telemetry;
 #[cfg(feature = "aot")]
 mod wire;
 
 use anyhow::{Result, anyhow};
-use host::{App, Wake};
+use host::App;
 use url::Url;
-use winit::event_loop::{ControlFlow, EventLoop};
-use winit::platform::wayland::EventLoopBuilderExtWayland;
+use winit::event_loop::ControlFlow;
 
 fn main() -> Result<()> {
     let started = std::time::Instant::now();
@@ -77,12 +70,7 @@ fn main() -> Result<()> {
         info["closeRequestProtocol"] = 1.into();
         info["diagnosticsProtocol"] = 1.into();
         info["layoutPolicy"] = "serial-small-dom-v1".into();
-        info["memoryReclaimPolicy"] = if cfg!(all(target_os = "linux", target_env = "gnu")) {
-            "glibc-window-worker-release"
-        } else {
-            "none"
-        }
-        .into();
+        info["memoryReclaimPolicy"] = platform::memory::RECLAIM_POLICY.into();
         info["uiEngine"] = "spidermonkey".into();
         println!("{info}");
         return Ok(());
@@ -101,7 +89,7 @@ fn main() -> Result<()> {
         .map_err(|_| anyhow!("TLS provider already installed"))?;
     #[cfg(feature = "layer-shell")]
     if std::env::args().nth(1).as_deref() == Some("--layer-probe") {
-        return layer::run(
+        return platform::layer::run(
             std::env::args()
                 .nth(2)
                 .ok_or_else(|| anyhow!("--layer-probe requires an application URL"))?,
@@ -160,10 +148,7 @@ fn main() -> Result<()> {
     })?;
     // Capture once for the initial window. Never mutate the process environment
     // after threads start; child backends explicitly exclude these one-shot IDs.
-    let activation = std::env::var("XDG_ACTIVATION_TOKEN")
-        .ok()
-        .filter(|token| !token.is_empty())
-        .map(winit::window::ActivationToken::from_raw);
+    let activation = platform::startup_activation();
     let _backend = if application_path.is_some() {
         assets::application()
             .and_then(|app| app.backend_path.as_ref())
@@ -197,11 +182,9 @@ fn main() -> Result<()> {
     );
     #[cfg(feature = "layer-shell")]
     if panel {
-        return layer::run_panel(url.to_string());
+        return platform::layer::run_panel(url.to_string());
     }
-    let event_loop = EventLoop::<Wake>::with_user_event()
-        .with_wayland()
-        .build()?;
+    let event_loop = platform::event_loop()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let control = native::initialize(std::env::var("WEBER_NATIVE_CAPABILITY").ok())?;
     let mut app = App::new(url, event_loop.create_proxy(), started, control, activation);

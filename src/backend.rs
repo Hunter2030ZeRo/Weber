@@ -41,49 +41,13 @@ struct Bridge {
 }
 impl Drop for Bridge {
     fn drop(&mut self) {
-        kill_group(self.child.id());
+        crate::platform::process::kill_backend_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
         // Reader/writer threads own only pipes/shared state. They are not joined
         // on the UI thread: an app's grandchild may have inherited a pipe.
     }
 }
-#[cfg(target_os = "linux")]
-#[expect(
-    unsafe_code,
-    reason = "Kill only the dedicated process group created for this owned backend"
-)]
-fn kill_group(pid: u32) {
-    unsafe {
-        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
-    }
-}
-#[cfg(not(target_os = "linux"))]
-fn kill_group(_: u32) {}
-
-#[cfg(target_os = "linux")]
-#[expect(
-    unsafe_code,
-    reason = "Async-signal-safe syscalls in pre_exec ensure an owned backend dies with its parent"
-)]
-fn parent_lifetime(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    let parent = std::process::id();
-    command.process_group(0);
-    unsafe {
-        command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::getppid() != parent as libc::pid_t {
-                libc::raise(libc::SIGKILL);
-            }
-            Ok(())
-        });
-    }
-}
-#[cfg(not(target_os = "linux"))]
-fn parent_lifetime(_: &mut Command) {}
 static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
 type WakeCallback = Box<dyn Fn() + Send>;
 static WAKER: Mutex<Option<WakeCallback>> = Mutex::new(None);
@@ -217,12 +181,10 @@ pub fn start(path: &Path, cwd: &Path, supplied: Option<String>) -> Result<Guard>
         .current_dir(cwd)
         .env("WEBER_APP_DIR", cwd)
         .env("WEBER_HOST_EXECUTABLE", std::env::current_exe()?)
-        .env_remove("XDG_ACTIVATION_TOKEN")
-        .env_remove("DESKTOP_STARTUP_ID")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    parent_lifetime(&mut command);
+    crate::platform::process::prepare_backend(&mut command);
     let mut child = command.spawn().context("Starting Bun backend")?;
     let input = child
         .stdin

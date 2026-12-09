@@ -13,13 +13,11 @@ use winit::{
     dpi::LogicalSize,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoopProxy},
-    platform::startup_notify::{WindowAttributesExtStartupNotify, WindowExtStartupNotify},
-    platform::wayland::{WindowAttributesExtWayland, WindowExtWayland},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle},
     window::{ActivationToken, Fullscreen, Window, WindowId},
 };
 
-use crate::input::Input;
+use crate::{input::Input, platform};
 
 #[derive(Debug)]
 pub enum Wake {
@@ -84,19 +82,19 @@ impl Clipboard {
 impl servo::ClipboardDelegate for Clipboard {
     fn clear(&self, webview: WebView) {
         if self.allowed(&webview) {
-            crate::clipboard::browser_clear(self.id);
+            crate::platform::clipboard::browser_clear(self.id);
         }
     }
     fn get_text(&self, webview: WebView, request: servo::StringRequest) {
         if self.allowed(&webview) {
-            crate::clipboard::browser(self.id, None, Some(request));
+            crate::platform::clipboard::browser(self.id, None, Some(request));
         } else {
             request.failure("Clipboard requires a focused Weber application window".into());
         }
     }
     fn set_text(&self, webview: WebView, contents: String) {
         if self.allowed(&webview) {
-            crate::clipboard::browser(self.id, Some(contents), None);
+            crate::platform::clipboard::browser(self.id, Some(contents), None);
         } else {
             log::warn!("Clipboard requires a focused Weber application window");
         }
@@ -108,7 +106,7 @@ impl servo::ClipboardDelegate for Clipboard {
         request: servo::StringRequest,
     ) {
         if self.allowed(&webview) {
-            crate::clipboard::browser(self.id, Some(contents), Some(request));
+            crate::platform::clipboard::browser(self.id, Some(contents), Some(request));
         } else {
             request.failure("Clipboard requires a focused Weber application window".into());
         }
@@ -168,7 +166,7 @@ impl Delegate {
         binary: bool,
     ) -> Option<Vec<u8>> {
         let _native_scope = crate::native::Scope::enter(&self.control, self.id);
-        if payload.len() > crate::files::MAX_PAYLOAD {
+        if payload.len() > crate::platform::files::MAX_PAYLOAD {
             return None;
         }
         let mut message: serde_json::Value = if binary {
@@ -359,9 +357,9 @@ impl WebViewDelegate for Delegate {
         if request.url.scheme() != "weber" {
             crate::backend::close_window(self.id);
             crate::storage::close_window(self.id);
-            crate::clipboard::close_window(self.id);
-            crate::files::close_window(self.id);
-            crate::system::close_window(self.id);
+            crate::platform::clipboard::close_window(self.id);
+            crate::platform::files::close_window(self.id);
+            crate::platform::system::close_window(self.id);
             self.control.borrow_mut().detach(self.id);
             #[cfg(feature = "aot")]
             if self.active.replace(false)
@@ -473,8 +471,7 @@ impl WebViewDelegate for Delegate {
             let (text, cursor, anchor) = context
                 .map(|c| (c.text, c.cursor, c.anchor))
                 .unwrap_or_default();
-            self.window
-                .set_ime_surrounding_text(text, cursor, anchor, false);
+            platform::set_ime_surrounding_text(&self.window, text, cursor, anchor, false);
 
             self.window.set_ime_purpose(
                 if input.input_method_type() == servo::InputMethodType::Password {
@@ -525,8 +522,7 @@ impl WebViewDelegate for Delegate {
         let (text, cursor, anchor) = context
             .map(|c| (c.text, c.cursor, c.anchor))
             .unwrap_or_default();
-        self.window
-            .set_ime_surrounding_text(text, cursor, anchor, input_method);
+        platform::set_ime_surrounding_text(&self.window, text, cursor, anchor, input_method);
     }
     fn hide_embedder_control(&self, _: WebView, id: servo::EmbedderControlId) {
         if self.ime.get() == Some(id) {
@@ -541,7 +537,7 @@ struct Running {
     webview: WebView,
     context: Rc<WindowRenderingContext>,
     // Drop the foreign export before the winit-owned surface.
-    _portal_parent: Option<crate::portal_parent::Parent>,
+    _window_parent: Option<platform::WindowParent>,
     window: Arc<Window>,
     input: Input,
     telemetry: Rc<crate::telemetry::Telemetry>,
@@ -558,34 +554,25 @@ impl Running {
         spec: (
             u64,
             crate::native::Options,
-            Option<&mut crate::portal_parent::Exporter>,
+            &mut platform::Desktop,
             Option<ActivationToken>,
         ),
     ) -> Result<Self> {
-        let (id, options, exporter, activation) = spec;
+        let (id, options, desktop, activation) = spec;
         let app_id = crate::assets::application().map_or("dev.weber.Preview", |app| app.id());
-        let mut attributes = Window::default_attributes()
+        let attributes = Window::default_attributes()
             .with_title(&options.title)
             .with_decorations(options.decorations)
             .with_resizable(options.resizable)
-            .with_name(app_id, app_id)
             .with_inner_size(LogicalSize::new(options.width, options.height));
         let activating = activation.is_some();
-        if let Some(token) = activation {
-            attributes = attributes.with_activation_token(token);
-        }
+        let attributes = platform::window_attributes(attributes, app_id, activation);
         let window = Arc::new(event_loop.create_window(attributes)?);
         if activating {
             telemetry.emit(serde_json::json!({"stage":"activation-applied", "id":id}));
         }
         let parent_started = std::time::Instant::now();
-        let parent = exporter.and_then(|exporter| match exporter.export(&window) {
-            Ok(parent) => parent,
-            Err(error) => {
-                log::warn!("Portal parent export unavailable: {error}");
-                None
-            }
-        });
+        let parent = desktop.window_parent(&window);
         telemetry.emit(serde_json::json!({"stage":"portal-parent", "windowId":id, "available":parent.is_some(), "elapsedMs":parent_started.elapsed().as_secs_f64()*1000.0}));
         let context = Rc::new(
             WindowRenderingContext::new(
@@ -602,7 +589,7 @@ impl Running {
         if let Some(parent) = &parent {
             control
                 .borrow_mut()
-                .portal_parents
+                .window_parents
                 .insert(id, parent.identifier.clone());
         }
         let development_origin = (url.scheme() == "http"
@@ -639,7 +626,7 @@ impl Running {
             id,
             webview,
             context,
-            _portal_parent: parent,
+            _window_parent: parent,
             window,
             input: Input::default(),
             telemetry,
@@ -719,10 +706,7 @@ fn display_info(display: winit::monitor::MonitorHandle) -> serde_json::Value {
 }
 
 pub struct App {
-    // run_app consumes EventLoop. Keep its Wayland display alive until the
-    // clipboard worker and its foreign proxies are joined/dropped in App::drop.
-    _display: Option<winit::event_loop::OwnedDisplayHandle>,
-    exporter: Option<crate::portal_parent::Exporter>,
+    desktop: platform::Desktop,
     url: Url,
     proxy: EventLoopProxy<Wake>,
     servo: Option<Servo>,
@@ -730,8 +714,8 @@ pub struct App {
     control: crate::native::Shared,
     failure: Option<anyhow::Error>,
     telemetry: Rc<crate::telemetry::Telemetry>,
-    reclaimer: crate::memory::Reclaimer,
-    memory_profiler: Option<crate::memory::Profiler>,
+    reclaimer: crate::platform::memory::Reclaimer,
+    memory_profiler: Option<crate::platform::memory::Profiler>,
     startup_activation: Option<ActivationToken>,
     pending_opens: Vec<PendingOpen>,
 }
@@ -755,8 +739,7 @@ impl App {
         control.borrow_mut().wake = Some(proxy.clone());
         crate::backend::set_waker(proxy.clone());
         Self {
-            _display: None,
-            exporter: None,
+            desktop: platform::Desktop::default(),
             url,
             proxy,
             servo: None,
@@ -764,8 +747,8 @@ impl App {
             control,
             failure: None,
             telemetry: Rc::new(crate::telemetry::Telemetry::new(started)),
-            reclaimer: crate::memory::Reclaimer::new(started),
-            memory_profiler: crate::memory::Profiler::new(started),
+            reclaimer: crate::platform::memory::Reclaimer::new(started),
+            memory_profiler: crate::platform::memory::Profiler::new(started),
             startup_activation,
             pending_opens: Vec::new(),
         }
@@ -797,7 +780,7 @@ impl App {
             self.telemetry.clone(),
             servo,
             self.control.clone(),
-            (id, options, self.exporter.as_mut(), activation),
+            (id, options, &mut self.desktop, activation),
         )?;
         self.control
             .borrow_mut()
@@ -808,7 +791,7 @@ impl App {
         Ok(())
     }
     fn close(&mut self, id: u64, event_loop: &ActiveEventLoop) {
-        crate::system::close_window(id);
+        crate::platform::system::close_window(id);
         self.pending_opens.retain(|pending| pending.id != id);
         // An opening window has no native handle yet. It must still be
         // cancellable, including the SDK's creation-timeout close request.
@@ -818,13 +801,13 @@ impl App {
             .iter()
             .find_map(|(key, (candidate, _))| (*candidate == id).then_some(*key))
         {
-            crate::files::close_window(id);
+            crate::platform::files::close_window(id);
             if let Some((_, running)) = self.running.remove(&key) {
                 drop(running);
             }
             crate::backend::close_window(id);
             crate::storage::close_window(id);
-            crate::clipboard::close_window(id);
+            crate::platform::clipboard::close_window(id);
             self.control.borrow_mut().remove(id);
             self.telemetry
                 .emit(serde_json::json!({ "stage": "window-closed", "id": id }));
@@ -888,7 +871,7 @@ impl App {
                         .values()
                         .find(|(candidate, _)| *candidate == source)
                         && running.window.has_focus()
-                        && let Ok(serial) = running.window.request_activation_token()
+                        && let Some(serial) = platform::request_activation_token(&running.window)
                     {
                         self.pending_opens.push(PendingOpen {
                             source_window: running.window.id(),
@@ -1029,18 +1012,17 @@ impl App {
         self.control.borrow_mut().update_system(serde_json::json!({
             "os":std::env::consts::OS,"architecture":std::env::consts::ARCH,
             "displays":event_loop.available_monitors().take(32).map(display_info).collect::<Vec<_>>(),
-            "capabilities":{"minimize":true,"restoreMinimized":false,"visibility":false,"absolutePosition":false,"alwaysOnTop":false,"decorations":true,"drag":true,"externalUrl":true,"notifications":true}
+            "capabilities":platform::capabilities()
         }));
     }
 }
 impl Drop for App {
     fn drop(&mut self) {
-        crate::system::shutdown();
-        crate::files::shutdown();
+        crate::platform::system::shutdown();
+        crate::platform::files::shutdown();
         self.running.clear();
         crate::storage::shutdown();
-        crate::clipboard::shutdown();
-        self.exporter.take();
+        self.desktop.detach();
         self.servo.take();
     }
 }
@@ -1090,12 +1072,7 @@ impl ApplicationHandler<Wake> for App {
             return;
         }
         self.refresh_system(event_loop);
-        self._display = Some(event_loop.owned_display_handle());
-        if let Err(error) = event_loop
-            .display_handle()
-            .map_err(anyhow::Error::from)
-            .and_then(|display| crate::clipboard::attach(display, self.proxy.clone()))
-        {
+        if let Err(error) = self.desktop.attach(event_loop, self.proxy.clone()) {
             self.failure = Some(error);
             event_loop.exit();
             return;
@@ -1146,20 +1123,8 @@ impl ApplicationHandler<Wake> for App {
             }
         };
         servo.setup_logging();
-        // Register after the clipboard queue has initialized and Servo logging
-        // is installed; an early failure must not silently disable all parents.
-        let parent_started = std::time::Instant::now();
-        self.exporter = event_loop.display_handle().ok().and_then(|display| {
-            match crate::portal_parent::Exporter::new(display) {
-                Ok(exporter) => Some(exporter),
-                Err(error) => {
-                    self.telemetry.emit(serde_json::json!({"stage":"portal-parent-initialization", "error":error.to_string()}));
-                    log::warn!("Portal parenting unavailable: {error}");
-                    None
-                }
-            }
-        });
-        self.telemetry.emit(serde_json::json!({"stage":"portal-parent-initialized", "available":self.exporter.is_some(), "elapsedMs":parent_started.elapsed().as_secs_f64()*1000.0}));
+        self.desktop
+            .initialize_window_parents(event_loop, &self.telemetry);
         self.servo = Some(servo);
         let activation = self.startup_activation.take();
         let mut options = crate::native::Options::default();
@@ -1192,7 +1157,7 @@ impl ApplicationHandler<Wake> for App {
                     }
                 }
             }
-            Wake::Clipboard => crate::clipboard::deliver_browser(),
+            Wake::Clipboard => crate::platform::clipboard::deliver_browser(),
             Wake::MemoryReady => {
                 if let Some(profiler) = &mut self.memory_profiler {
                     profiler.deliver();

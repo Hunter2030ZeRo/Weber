@@ -82,13 +82,7 @@ pub fn checked_backend(path: &Path, hash: &str) -> Result<PathBuf> {
     );
     let mut input = std::fs::File::open(&path)?;
     let mut sha = Sha256::new();
-    #[cfg(target_os = "linux")]
-    {
-        let mut header = [0; 4];
-        input.read_exact(&mut header)?;
-        ensure!(&header == b"\x7fELF", "Backend executable is not ELF");
-        sha.update(header);
-    }
+    sha.update(crate::platform::fs::backend_header(&mut input)?);
     let mut bytes = [0; 65536];
     loop {
         let size = input.read(&mut bytes)?;

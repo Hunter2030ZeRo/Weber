@@ -90,7 +90,7 @@ pub struct Control {
     pub worker_reclaim_pending: bool,
     pub commands: VecDeque<Command>,
     pub windows: BTreeMap<u64, Value>,
-    pub portal_parents: BTreeMap<u64, String>,
+    pub window_parents: BTreeMap<u64, String>,
     next: u64,
     revision: u64,
     watch_generation: u64,
@@ -132,7 +132,7 @@ impl Control {
     pub fn remove(&mut self, id: u64) {
         self.pointer_down.remove(&id);
         self.documents.remove(&id);
-        self.portal_parents.remove(&id);
+        self.window_parents.remove(&id);
         self.watches.remove(&id);
         self.close_watches.remove(&id);
         if self.windows.remove(&id).is_some() {
@@ -252,7 +252,7 @@ pub fn exchange_active(payload: &str) -> String {
 }
 #[cfg(any(feature = "aot", test))]
 pub fn exchange(control: &Shared, source: u64, payload: &str) -> String {
-    let request = if payload.len() > crate::files::MAX_PAYLOAD {
+    let request = if payload.len() > crate::platform::files::MAX_PAYLOAD {
         Err(anyhow!("Native request too large"))
     } else {
         serde_json::from_str(payload).map_err(Into::into)
@@ -277,7 +277,7 @@ fn exchange_request(
     let mut watch_started = false;
     let result = (|| -> Result<Value> {
         ensure!(
-            bytes <= crate::files::MAX_PAYLOAD,
+            bytes <= crate::platform::files::MAX_PAYLOAD,
             "Native request too large"
         );
         let request = request?;
@@ -331,19 +331,19 @@ fn exchange_request(
                         "System action requires the calling window to have focus"
                     );
                 }
-                crate::system::submit(
+                crate::platform::system::submit(
                     source,
                     request,
                     control
-                        .portal_parents
+                        .window_parents
                         .get(&source)
                         .cloned()
                         .unwrap_or_default(),
                 )
             }
-            Some("system.poll") => crate::system::poll(source, &request),
+            Some("system.poll") => crate::platform::system::poll(source, &request),
             Some("system.cancel") => {
-                crate::system::cancel(source, &request)?;
+                crate::platform::system::cancel(source, &request)?;
                 Ok(Value::Null)
             }
             Some("close.watch") => {
@@ -401,19 +401,19 @@ fn exchange_request(
                         .is_some_and(|window| window["focused"] == true),
                     "File chooser requires the calling window to have focus"
                 );
-                crate::files::submit(
+                crate::platform::files::submit(
                     source,
                     request,
                     control
-                        .portal_parents
+                        .window_parents
                         .get(&source)
                         .cloned()
                         .unwrap_or_default(),
                 )
             }
-            Some("files.poll") => crate::files::poll(source, &request),
+            Some("files.poll") => crate::platform::files::poll(source, &request),
             Some("files.cancel") => {
-                crate::files::cancel(source, &request)?;
+                crate::platform::files::cancel(source, &request)?;
                 Ok(Value::Null)
             }
             Some("clipboard.start") => {
@@ -424,11 +424,11 @@ fn exchange_request(
                         .is_some_and(|window| window["focused"] == true),
                     "Clipboard requires the calling window to have focus"
                 );
-                crate::clipboard::submit(source, request)
+                crate::platform::clipboard::submit(source, request)
             }
-            Some("clipboard.poll") => crate::clipboard::poll(source, &request),
+            Some("clipboard.poll") => crate::platform::clipboard::poll(source, &request),
             Some("clipboard.cancel") => {
-                crate::clipboard::cancel(source, &request)?;
+                crate::platform::clipboard::cancel(source, &request)?;
                 Ok(Value::Null)
             }
             Some("storage.start") => {
@@ -867,7 +867,7 @@ mod tests {
             json!({"op":"close", "id":99}),
             json!({"op":"unknown", "padding":"\0".repeat(3000)}),
             json!({"op":"clipboard.poll", "padding":"한".repeat(22000)}),
-            json!({"op":"storage.start", "padding":"x".repeat(crate::files::MAX_PAYLOAD)}),
+            json!({"op":"storage.start", "padding":"x".repeat(crate::platform::files::MAX_PAYLOAD)}),
         ] {
             let expected = exchange(&shared(), 1, &request.to_string());
             assert_eq!(exchange_value(&shared(), 1, request), expected);

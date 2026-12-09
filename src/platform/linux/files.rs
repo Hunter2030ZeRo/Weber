@@ -6,7 +6,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Mutex, mpsc},
     thread::JoinHandle,
@@ -432,10 +431,10 @@ async fn operate(task: &Task) -> Result<Value> {
     }
 }
 fn read_text(path: &Path) -> Result<String> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    super::fs::read_regular_file(&mut options);
+    let file = options.open(path)?;
     ensure!(
         file.metadata()?.is_file(),
         "Selected path is not a regular file"
@@ -463,11 +462,10 @@ fn replace_text(path: &Path, text: &str, id: u64) -> Result<()> {
     };
     let temporary = parent.join(format!(".weber-{}-{id}.tmp", std::process::id()));
     // Only remove a temporary file that this operation actually created.
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    super::fs::private_file(&mut options);
+    let mut file = options.open(&temporary)?;
     let result = (|| -> Result<()> {
         file.write_all(text.as_bytes())?;
         if let Some(mode) = previous {

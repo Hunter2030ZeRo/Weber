@@ -125,10 +125,10 @@ impl Telemetry {
             return work();
         }
         let wall = Instant::now();
-        let cpu = thread_cpu_ms();
+        let cpu = crate::platform::memory::thread_cpu_ms();
         let result = work();
         let elapsed = wall.elapsed().as_secs_f64() * 1000.0;
-        let used = thread_cpu_ms() - cpu;
+        let used = crate::platform::memory::thread_cpu_ms() - cpu;
         let mut timings = self.timings.borrow_mut();
         let samples = timings.entry(stage).or_default();
         if samples.len() < 10000 {
@@ -136,26 +136,6 @@ impl Telemetry {
         }
         result
     }
-}
-
-#[cfg(target_os = "linux")]
-#[expect(
-    unsafe_code,
-    reason = "Read the current thread CPU clock into an initialized timespec"
-)]
-fn thread_cpu_ms() -> f64 {
-    let mut value = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut value) } != 0 {
-        return f64::NAN;
-    }
-    value.tv_sec as f64 * 1000.0 + value.tv_nsec as f64 / 1_000_000.0
-}
-#[cfg(not(target_os = "linux"))]
-fn thread_cpu_ms() -> f64 {
-    f64::NAN
 }
 
 pub fn write_event(path: &std::path::Path, start: Instant, data: serde_json::Value) {

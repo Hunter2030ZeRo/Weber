@@ -20,35 +20,38 @@ sha2 = "0.10"
 anyhow = "1"
 euclid = "0.22"
 log = "0.4"
-libc = "0.2"
-rustix = { version = "1.1.5", features = ["event", "fs", "pipe"] }
 directories-next = "2"
-zbus = "5.19.0"
-async-io = "2"
 async-channel = "2"
-futures-lite = "2"
 http = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 servo-base = { path = "vendor/servo/components/shared/base" }
 servo = { path = "vendor/servo/components/servo", default-features = false, features = ["bundled", "js_jit", "subtlecrypto"] }
 url = "2"
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 
-[dependencies.wayland-client]
+[target.'cfg(target_os = "linux")'.dependencies]
+async-io = "2"
+futures-lite = "2"
+libc = "0.2"
+rustix = { version = "1.1.5", features = ["event", "fs", "pipe"] }
+winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+zbus = "5.19.0"
+
+[target.'cfg(target_os = "linux")'.dependencies.wayland-client]
 version = "0.31.15"
 features = ["system", "dlopen"]
 
-[dependencies.wayland-protocols-wlr]
+[target.'cfg(target_os = "linux")'.dependencies.wayland-protocols-wlr]
 version = "0.3.12"
 features = ["client"]
 optional = true
 
-[dependencies.calloop]
+[target.'cfg(target_os = "linux")'.dependencies.calloop]
 version = "0.14.5"
 optional = true
 
-[dependencies.calloop-wayland-source]
+[target.'cfg(target_os = "linux")'.dependencies.calloop-wayland-source]
 version = "0.4.1"
 optional = true
 

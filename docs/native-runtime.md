@@ -4,6 +4,13 @@ The first beta foundation separates the default JIT host from the optional AOT
 build, adds native window lifetime management, and adds Bun event subscriptions.
 These APIs are experimental and Linux Wayland validated first.
 
+The shared runtime owns application loading, window lifecycle, Servo rendering,
+and the native and backend protocols. `src/platform/linux/` owns Wayland
+setup, window activation and IME integration, clipboard and desktop portals,
+plus Linux process and filesystem operations. The backend is selected at
+compile time. The same native host serves installed apps, explicit `--app`
+launches, and URLs.
+
 ## Host choices
 
 ```sh
