@@ -3,9 +3,10 @@ import { readFile, writeFile, mkdir, rm, cp } from 'node:fs/promises';
 import { openSync, closeSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
+import { runtimePackageName, sdkPackageName } from '../sdk/toolchain.mjs';
 const release = JSON.parse(await readFile('target/npm/release.json'));
 assert.equal(release.runtime.layerPanelProtocol, 1);
-const sdk = release.packages.find(p => p.name.endsWith('/sdk')), runtime = release.packages.find(p => p.name.includes('/runtime-'));
+const sdk = release.packages.find(p => p.name === sdkPackageName), runtime = release.packages.find(p => p.name === runtimePackageName);
 const root = resolve('artifacts/shell'), project = join(root, 'app'), moved = join(root, 'relocated');
 await mkdir(root, { recursive: true });
 async function run(name, args, cwd) {

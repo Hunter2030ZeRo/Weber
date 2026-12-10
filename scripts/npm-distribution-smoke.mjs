@@ -44,7 +44,7 @@ const dist = join(project, 'dist');
 const originalManifest = await readFile(join(dist, 'app.json'), 'utf8');
 assert.equal(Boolean(JSON.parse(originalManifest).nativeUnit), false);
 const installedCli = join(project, 'node_modules/@weber/sdk/cli.mjs');
-await run(process.execPath, [installedCli, 'package', 'dist', 'package'], project, /Could not install @[^/]+\/runtime-/, {
+await run(process.execPath, [installedCli, 'package', 'dist', 'package'], project, new RegExp(`Could not install ${runtimePackageName}`), {
   WEBER_CACHE_DIR: join(temporary, 'missing-weber-cache'), npm_config_offline: 'true', npm_config_cache: join(temporary, 'missing-npm-cache'),
 });
 await run('npm', ['run', 'build:aot'], project, /AOT compilation requires the Weber source checkout/);

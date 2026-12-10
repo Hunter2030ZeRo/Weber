@@ -27,7 +27,7 @@ await atomicOutput(output, 'release.json', async staging => {
     await cp(join(root, 'examples'), join(sdk, 'templates'), { recursive: true, filter: path => !['node_modules', 'dist', 'package', 'target'].includes(basename(path)) });
     for (const directory of [sdk, createApp]) await cp(join(root, 'LICENSE'), join(directory, 'LICENSE'));
     const initializer = JSON.parse(await readFile(join(createApp, 'package.json'), 'utf8'));
-    if (initializer.name !== `${sdkScope}/create-app` || initializer.version !== sdkVersion ||
+    if (initializer.name !== `${sdkScope}/create-weber-app` || initializer.version !== sdkVersion ||
         initializer.dependencies[sdkPackageName] !== sdkVersion) throw new Error('The initializer and SDK must use the same scope and version');
     await copyRuntime(binary, runtime, info);
     const runtimeManifestPath = join(runtime, 'manifest.json');
@@ -50,8 +50,9 @@ await atomicOutput(output, 'release.json', async staging => {
       const [result] = Array.isArray(metadata) ? metadata : Object.values(metadata);
       if (result.version !== sdkVersion) throw new Error(`Unexpected version of ${result.name}`);
       if (directory === runtime && !result.files.some(file => file.path === runtimeExecutable())) throw new Error('npm pack omitted the runtime executable');
-      // Preserve the documented local archive names across registry scopes.
-      const file = `weber-${result.name.split('/').at(-1)}-${result.version}.tgz`;
+      // Preserve the documented name for the local initializer archive.
+      const archiveName = directory === createApp ? 'weber-create-app' : result.name.split('/').at(-1);
+      const file = `${archiveName}-${result.version}.tgz`;
       if (file !== result.filename) await rename(join(staging, result.filename), join(staging, file));
       packages.push({ name: result.name, version: result.version, file, integrity: result.integrity,
         sha256: digest(await readFile(join(staging, file))), sizeBytes: result.size, unpackedBytes: result.unpackedSize, files: result.files.map(file => file.path) });

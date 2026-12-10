@@ -24,7 +24,7 @@ for (const asset of metadata.packages) {
   const { stdout } = await execute('tar', ['-xOf', tarball, 'package/package.json']);
   packages.set(asset.name, { ...asset, tarball, manifest: JSON.parse(stdout) });
 }
-assert.ok(packages.has(`${sdkScope}/create-app`) && packages.has(sdkPackageName) && packages.has(runtimePackageName));
+assert.ok(packages.has(`${sdkScope}/create-weber-app`) && packages.has(sdkPackageName) && packages.has(runtimePackageName));
 const registry = createServer((request, reply) => {
   const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
   const name = path.slice(1);
@@ -81,7 +81,7 @@ const npm = (args, cwd = project, changes, expected) => run(...npmCommand(args),
 const runtimeDirectory = join(cache, 'runtimes', sdkScope.slice(1), `${process.platform}-${process.arch}`, sdkVersion);
 try {
   const defaultProject = join(work, 'default-app');
-  const initializer = `${sdkScope}/app@latest`;
+  const initializer = `${sdkScope}/weber-app@latest`;
   const expectedSdk = `npm:${sdkPackageName}@${sdkVersion}`;
   await npm(['create', initializer, defaultProject], work);
   const defaultPackage = JSON.parse(await readFile(join(defaultProject, 'package.json'), 'utf8'));

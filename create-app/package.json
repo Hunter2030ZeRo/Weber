@@ -1,5 +1,5 @@
 {
-  "name": "@hunter2030zero/create-app",
+  "name": "@hunter2030zero/create-weber-app",
   "version": "0.6.0-alpha.5",
   "description": "Create an application with the Weber SDK",
   "license": "Apache-2.0",
@@ -12,6 +12,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@hunter2030zero/sdk": "0.6.0-alpha.5"
+    "@hunter2030zero/weber-sdk": "0.6.0-alpha.5"
   }
 }

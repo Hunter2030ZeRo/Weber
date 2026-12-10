@@ -12,7 +12,7 @@ export const sdkScope = sdkPackageName.split('/')[0];
 export const sdkVersion = sdkManifest.version;
 export const runtimeExecutable = (windows = process.platform === 'win32') => windows ? 'weber.exe' : 'weber';
 const runtimeSuffix = `runtime-${process.platform}-${process.arch}`;
-export const runtimePackageName = `${sdkScope}/${runtimeSuffix}`;
+export const runtimePackageName = `${sdkScope}/weber-${runtimeSuffix}`;
 export const runtimeTargetOs = { linux: 'linux', win32: 'windows', darwin: 'macos' }[process.platform];
 export const runtimeTargetArch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
 

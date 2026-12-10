@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { sdkPackageName } from '../sdk/toolchain.mjs';
 import { fingerprint } from './source-fingerprint.mjs';
 import { execute } from './native-desktop.mjs';
 const read=async path=>JSON.parse(await readFile(path,'utf8'));
@@ -16,7 +17,7 @@ const manifest=await read(join(fixture.package,'manifest.json'));assert.equal(ma
 for(const [file,value]of Object.entries(manifest.privateLibraries))assert.equal(await hash(join(fixture.package,'lib',file)),value.sha256);
 const app=await read(join(fixture.package,'application/app.json'));for(const value of Object.values(app.assets))assert.equal(await hash(join(fixture.package,'application',value.file)),value.sha256);
 const code=await readFile(join(fixture.package,'application/web.js'),'utf8');for(const probe of ['alpha-begin','alpha-child','alpha-gesture-ready'])assert.ok(!code.includes(probe),'No acceptance probe in shipped Workbench');
-const sdk=release.packages.find(pkg=>pkg.name.endsWith('/sdk'));for(const file of sdk.files){const local=file==='LICENSE'?file:file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);assert.deepEqual(await readFile(join(fixture.project,'node_modules/@weber/sdk',file)),await readFile(local),file);}
+const sdk=release.packages.find(pkg=>pkg.name === sdkPackageName);for(const file of sdk.files){const local=file==='LICENSE'?file:file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);assert.deepEqual(await readFile(join(fixture.project,'node_modules/@weber/sdk',file)),await readFile(local),file);}
 const ime=await read('artifacts/ime-native.json'),imeFixture=await read('artifacts/ime-workflow.json');
 assert.ok(ime.passed&&imeFixture.passed&&ime.installedSdk&&imeFixture.installed);
 assert.equal(ime.build.sourceHash,source.sourceHash);assert.equal(ime.sdkVersion,release.sdkVersion);

@@ -6,7 +6,7 @@ Once the packages are published to your registry, generate a project, install
 its dependencies, and open the development window:
 
 ```sh
-npm create @hunter2030zero/app@latest my-app -- react
+npm create @hunter2030zero/weber-app@latest my-app -- react
 cd my-app
 npm install
 npm run dev
@@ -17,12 +17,12 @@ after the template to opt into a backend. The generator pins its SDK version
 in the resulting `package.json`. Source-checkout scaffolding still points
 to the local SDK. Set `WEBER_SDK_SPEC` to generate a project with a different
 SDK dependency, for example a local tarball.
-Registry projects install `@hunter2030zero/sdk` under the local npm alias
+Registry projects install `@hunter2030zero/weber-sdk` under the local npm alias
 `@weber/sdk` so that existing SDK imports work in generated projects.
 
 `npm install`, `npm run check`, and the JIT `npm run build` do not fetch Weber's
 native runtime. The first `dev`, `start`, or `package` command that needs one
-installs `@hunter2030zero/runtime-<os>-<cpu>@<sdk-version>` without running install
+installs `@hunter2030zero/weber-runtime-<os>-<cpu>@<sdk-version>` without running install
 scripts. npm verifies the archive integrity, then Weber checks the package
 version, native target, executable, and private library hashes. The complete
 runtime is moved into the per-user cache atomically. Later invocations can run
@@ -46,7 +46,7 @@ without installing the Weber SDK or its cache.
 node scripts/npm-release.mjs /path/to/prepared/weber
 ```
 
-This creates `@hunter2030zero/create-app`, `@hunter2030zero/sdk`, and a matching platform runtime
+This creates `@hunter2030zero/create-weber-app`, `@hunter2030zero/weber-sdk`, and a matching platform runtime
 tarball in `target/npm/`. `release.json` contains the archive hashes, package
 versions, npm integrity values, and native build identity. Build the runtime
 artifact on each supported target and publish runtime packages before the SDK

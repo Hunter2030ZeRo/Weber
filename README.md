@@ -68,7 +68,7 @@ application features from beta requirements and downstream desktop-shell work.
 ### Install from npm when the packages are available
 
 ```sh
-npm create @hunter2030zero/app@latest my-app
+npm create @hunter2030zero/weber-app@latest my-app
 cd my-app
 npm install
 npm run dev
