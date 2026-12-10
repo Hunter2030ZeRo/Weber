@@ -53,6 +53,9 @@ fn main() -> Result<()> {
         };
         info["windowProtocol"] = 2.into();
         info["nativeBridgeDocumentProtocol"] = 1.into();
+        if cfg!(target_os = "linux") {
+            info["parallelModuleProtocol"] = 1.into();
+        }
         info["webgl2"] = cfg!(feature = "webgl2").into();
         info["activationProtocol"] = 1.into();
         info["appIntegrationProtocol"] = 1.into();

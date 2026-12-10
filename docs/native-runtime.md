@@ -192,6 +192,18 @@ no automatic replay/restart. Native application shutdown still owns termination.
 Create the complete example with `node sdk/cli.mjs init /tmp/windows-app windows`,
 then install dependencies and use the standard npm commands.
 
+## Parallel module compilation
+
+Linux app manifests can set `parallelModuleList` to the URL path of a packaged
+text asset. List one JavaScript module asset URL path per line. The runtime
+checks the packaged origin and source bytes, then starts up to four compiler
+workers when a listed module is first imported. Servo still links and evaluates
+the modules in their document realm. The normal compiler handles other loads
+and reports compilation failures and warnings.
+
+`--build-info` advertises this support as `parallelModuleProtocol: 1`.
+`WEBER_PARALLEL_MODULES=0` selects normal compilation for diagnostics.
+
 ## Layer-shell probe
 
 With the layer-shell feature, `weber --layer-probe file:///absolute/panel.html`

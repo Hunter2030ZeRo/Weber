@@ -53,6 +53,8 @@ struct ApplicationManifest {
     native_unit: Option<NativeUnit>,
     backend: Option<Backend>,
     assets: BTreeMap<String, FileAsset>,
+    #[serde(default)]
+    parallel_module_list: Option<String>,
 }
 pub struct Application {
     pub unit_path: Option<PathBuf>,
@@ -267,7 +269,24 @@ pub fn configure_application(root: &Path) -> Result<()> {
             assets,
             origin_host,
         })
-        .map_err(|_| anyhow::anyhow!("An application is already configured"))
+        .map_err(|_| anyhow::anyhow!("An application is already configured"))?;
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBER_PARALLEL_MODULES").as_deref() != Some(std::ffi::OsStr::new("0"))
+        && let Some(app) = application()
+        && let Some(list) = app.manifest.parallel_module_list.as_deref()
+        && let Some((_, bytes)) = app.assets.get(list)
+        && bytes.len() <= 16 * 1024
+        && let Ok(list) = std::str::from_utf8(bytes)
+    {
+        servo::weber_modules::register_asset_reader(app.origin_host(), list, verified_asset);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verified_asset(path: &str) -> Option<&'static [u8]> {
+    let (mime, bytes) = application()?.assets.get(path)?;
+    (mime == "text/javascript").then_some(bytes.as_slice())
 }
 
 fn application_asset(path: &str) -> Option<(String, Vec<u8>)> {

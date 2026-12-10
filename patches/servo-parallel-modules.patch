@@ -1,0 +1,307 @@
+diff --git a/components/script/engine/handle.rs b/components/script/engine/handle.rs
+--- a/components/script/engine/handle.rs
++++ b/components/script/engine/handle.rs
+@@ -26,6 +26,8 @@
+ 
+ impl Drop for JSEngineSetup {
+     fn drop(&mut self) {
++        #[cfg(target_os = "linux")]
++        crate::weber_modules::shutdown();
+         *JS_ENGINE.lock().unwrap() = None;
+ 
+         while !self.0.can_shutdown() {
+diff --git a/components/script/lib.rs b/components/script/lib.rs
+--- a/components/script/lib.rs
++++ b/components/script/lib.rs
+@@ -43,6 +43,8 @@
+ mod routed_promise;
+ mod runtime;
+ mod scripting;
++#[cfg(target_os = "linux")]
++pub mod weber_modules;
+ pub mod test;
+ mod unminify;
+ mod url;
+diff --git a/components/script/scripting/script_module.rs b/components/script/scripting/script_module.rs
+--- a/components/script/scripting/script_module.rs
++++ b/components/script/scripting/script_module.rs
+@@ -224,11 +224,21 @@
+         if let Some(unminified_js_dir) = global.unminified_js_dir() {
+             unminify_js(&mut module_source, unminified_js_dir);
+         }
+-        let mut source = transform_str_to_source_text(&module_source.source);
++        #[cfg(target_os = "linux")]
++        let prepared = if external && line_number == 1 && global.unminified_js_dir().is_none() {
++            crate::weber_modules::instantiate(cx, url, &module_source.source, introduction_type)
++        } else {
++            None
++        };
++        #[cfg(not(target_os = "linux"))]
++        let prepared = None;
+ 
+         unsafe {
+             // Step 7. Let result be ParseModule(source, settings's realm, script).
+-            rooted!(&in(cx) let module_script = CompileModule1(cx, compile_options.ptr, &mut source));
++            rooted!(&in(cx) let module_script = prepared.unwrap_or_else(|| {
++                let mut source = transform_str_to_source_text(&module_source.source);
++                CompileModule1(cx, compile_options.ptr, &mut source)
++            }));
+ 
+             // Step 8. If result is a list of errors, then:
+             if module_script.is_null() {
+diff --git a/components/script/weber_modules.rs b/components/script/weber_modules.rs
+new file mode 100644
+--- /dev/null
++++ b/components/script/weber_modules.rs
+@@ -0,0 +1,241 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Parse opted-in packaged application modules independently on a few helper threads.
++
++use std::collections::{HashMap, VecDeque};
++use std::ffi::{CStr, CString};
++use std::ptr::null_mut;
++use std::sync::{Arc, Mutex, OnceLock, mpsc};
++use std::thread::{self, JoinHandle};
++
++use js::context::JSContext;
++use js::jsapi::JS::{CompileModuleScriptToStencil2, GetFrontendWarningCount};
++use js::jsapi::{InstantiateOptions, JSObject};
++use js::offthread::FrontendContext;
++use js::rust::wrappers2::InstantiateModuleStencil;
++use js::rust::{
++    CompileOptionsWrapper, OwningCompileOptionsWrapper, Stencil, transform_str_to_source_text,
++};
++use servo_url::ServoUrl;
++
++type AssetReader = fn(&str) -> Option<&'static [u8]>;
++struct Assets {
++    host: &'static str,
++    list: &'static str,
++    read: AssetReader,
++}
++
++static ASSETS: OnceLock<Assets> = OnceLock::new();
++static PARSER: OnceLock<Mutex<Option<Parser>>> = OnceLock::new();
++const STACK: usize = 2 * 1024 * 1024;
++const MAX_WORKERS: usize = 4;
++
++pub fn register_asset_reader(host: &'static str, list: &'static str, read: AssetReader) {
++    let _ = ASSETS.set(Assets { host, list, read });
++}
++
++struct Prepared {
++    stencil: Stencil,
++    options: InstantiateOptions,
++}
++
++struct Job {
++    source: &'static str,
++    options: OwningCompileOptionsWrapper,
++    context: FrontendContext,
++    done: mpsc::Sender<Prepared>,
++}
++
++struct Parser {
++    introduction_type: Option<&'static CStr>,
++    pending: HashMap<&'static str, mpsc::Receiver<Prepared>>,
++    queue: Arc<Mutex<VecDeque<Job>>>,
++    workers: Vec<JoinHandle<()>>,
++}
++
++impl Parser {
++    fn take(
++        &mut self,
++        path: &str,
++        introduction_type: Option<&CStr>,
++    ) -> Option<mpsc::Receiver<Prepared>> {
++        if self.introduction_type != introduction_type {
++            return None;
++        }
++        self.pending.remove(path)
++    }
++
++    fn start(
++        cx: &JSContext,
++        assets: &Assets,
++        first: &str,
++        introduction_type: Option<&'static CStr>,
++    ) -> Option<Self> {
++        let workers = thread::available_parallelism()
++            .ok()?
++            .get()
++            .saturating_sub(1)
++            .min(MAX_WORKERS);
++        if workers < 2 {
++            return None;
++        }
++
++        let mut pending = HashMap::new();
++        let mut jobs = VecDeque::new();
++        let manifest = assets.list;
++        let mut bytes = 0;
++        let ordered = manifest
++            .lines()
++            .find(|path| *path == first)
++            .into_iter()
++            .chain(manifest.lines().filter(|path| *path != first));
++        for path in ordered {
++            if pending.contains_key(path) {
++                continue;
++            }
++            let Some(source) =
++                (assets.read)(path).and_then(|bytes| std::str::from_utf8(bytes).ok())
++            else {
++                continue;
++            };
++            bytes += source.len();
++            if bytes > 8 * 1024 * 1024 || jobs.len() == 64 {
++                return None;
++            }
++            let Ok(uri) = CString::new(format!("weber-app://{}{path}", assets.host)) else {
++                continue;
++            };
++            let mut options = CompileOptionsWrapper::new(cx, uri, 1);
++            options.set_is_run_once(true);
++            options.set_no_script_rval(true);
++            if let Some(kind) = introduction_type {
++                options.set_introduction_type(kind);
++            }
++            let context = FrontendContext::new();
++            if (*context).is_null() {
++                continue;
++            }
++            let options = OwningCompileOptionsWrapper::new_for_fc(&context, options.ptr);
++            if options.ptr.is_null() {
++                continue;
++            }
++            let (done, prepared) = mpsc::channel();
++            jobs.push_back(Job {
++                source,
++                options,
++                context,
++                done,
++            });
++            pending.insert(path, prepared);
++        }
++
++        let queue = Arc::new(Mutex::new(jobs));
++        let workers: Vec<_> = (0..workers)
++            .filter_map(|worker| {
++                let queue = queue.clone();
++                thread::Builder::new()
++                    .name(format!("Weber module parser {worker}"))
++                    .stack_size(STACK)
++                    .spawn(move || {
++                        loop {
++                            let job = queue.lock().unwrap().pop_front();
++                            let Some(job) = job else { break };
++                            job.compile();
++                        }
++                    })
++                    .ok()
++            })
++            .collect();
++        if workers.is_empty() {
++            return None;
++        }
++        Some(Self {
++            introduction_type,
++            pending,
++            queue,
++            workers,
++        })
++    }
++}
++
++impl Job {
++    #[expect(unsafe_code)]
++    fn compile(self) {
++        self.context.set_stack_quota(STACK);
++        let mut source = transform_str_to_source_text(self.source);
++        // SAFETY: the job owns its frontend context and options and the source is static.
++        let raw = unsafe {
++            CompileModuleScriptToStencil2(*self.context, self.options.read_only(), &mut source)
++        };
++        let stencil = unsafe { Stencil::from_raw(raw) };
++        // Let the usual compiler report warnings in the originating document.
++        if !stencil.is_null() && unsafe { GetFrontendWarningCount(*self.context) == 0 } {
++            let _ = self.done.send(Prepared {
++                stencil,
++                options: (&self.options).into(),
++            });
++        }
++    }
++}
++
++impl Drop for Parser {
++    fn drop(&mut self) {
++        self.queue.lock().unwrap().clear();
++        for worker in self.workers.drain(..) {
++            let _ = worker.join();
++        }
++    }
++}
++
++pub(crate) fn shutdown() {
++    // Synchronize with a first import that has not initialized the parser yet.
++    let parser = PARSER
++        .get_or_init(|| Mutex::new(None))
++        .lock()
++        .unwrap()
++        .take();
++    drop(parser);
++}
++
++#[expect(unsafe_code)]
++pub(crate) fn instantiate(
++    cx: &JSContext,
++    url: &ServoUrl,
++    source: &str,
++    introduction_type: Option<&'static CStr>,
++) -> Option<*mut JSObject> {
++    let assets = ASSETS.get()?;
++    let url = url.as_url();
++    let path = url.path();
++    if url.scheme() != "weber-app"
++        || url.host_str() != Some(assets.host)
++        || url.port().is_some()
++        || !url.username().is_empty()
++        || url.password().is_some()
++        || url.query().is_some()
++        || url.fragment().is_some()
++        || !assets.list.lines().any(|listed| listed == path)
++        || (assets.read)(path)? != source.as_bytes()
++    {
++        return None;
++    }
++
++    let started = std::time::Instant::now();
++    let prepared = PARSER
++        .get_or_init(|| Mutex::new(Parser::start(cx, assets, path, introduction_type)))
++        .lock()
++        .unwrap()
++        .as_mut()?
++        .take(path, introduction_type)?;
++    let Prepared { stencil, options } = prepared.recv().ok()?;
++    // SAFETY: the stencil was compiled by this engine from the exact same module source.
++    // Instantiation runs in the current realm. A null result keeps the engine's pending error.
++    let module = unsafe { InstantiateModuleStencil(cx, &options, *stencil, null_mut()) };
++    log::debug!(
++        "Parallel module ready in {} us: {path}",
++        started.elapsed().as_micros()
++    );
++    Some(module)
++}
+diff --git a/components/servo/lib.rs b/components/servo/lib.rs
+--- a/components/servo/lib.rs
++++ b/components/servo/lib.rs
+@@ -157,3 +157,6 @@
+ use servo_default_resources as _;
+ 
+ pub use embedder_traits::ImeSurroundingText;
++
++#[cfg(target_os = "linux")]
++pub use script::weber_modules;
