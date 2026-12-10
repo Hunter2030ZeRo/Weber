@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 const release = JSON.parse(await readFile('target/npm/release.json'));
 assert.equal(release.runtime.layerPanelProtocol, 1);
-const sdk = release.packages.find(p => p.name === '@weber/sdk'), runtime = release.packages.find(p => p.name !== '@weber/sdk');
+const sdk = release.packages.find(p => p.name.endsWith('/sdk')), runtime = release.packages.find(p => p.name.includes('/runtime-'));
 const root = resolve('artifacts/shell'), project = join(root, 'app'), moved = join(root, 'relocated');
 await mkdir(root, { recursive: true });
 async function run(name, args, cwd) {

@@ -6,9 +6,13 @@ import { existsSync, readFileSync } from 'node:fs';
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const sdk = fileURLToPath(new URL('.', import.meta.url));
 export const checkout = existsSync(join(root, 'scripts/package.py')) && existsSync(join(root, 'app/package.json'));
-export const sdkVersion = JSON.parse(readFileSync(join(sdk, 'package.json'), 'utf8')).version;
+const sdkManifest = JSON.parse(readFileSync(join(sdk, 'package.json'), 'utf8'));
+export const sdkPackageName = sdkManifest.name;
+export const sdkScope = sdkPackageName.split('/')[0];
+export const sdkVersion = sdkManifest.version;
 export const runtimeExecutable = (windows = process.platform === 'win32') => windows ? 'weber.exe' : 'weber';
-export const runtimePackageName = `@weber/runtime-${process.platform}-${process.arch}`;
+const runtimeSuffix = `runtime-${process.platform}-${process.arch}`;
+export const runtimePackageName = `${sdkScope}/${runtimeSuffix}`;
 export const runtimeTargetOs = { linux: 'linux', win32: 'windows', darwin: 'macos' }[process.platform];
 export const runtimeTargetArch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
 
@@ -23,8 +27,11 @@ export function npmCommand(args) {
 }
 export function installedRuntime(project = process.cwd()) {
   for (const base of [resolve(project), sdk]) {
-    try { return dirname(createRequire(join(base, 'package.json')).resolve(`${runtimePackageName}/package.json`)); }
-    catch (error) { if (error.code !== 'MODULE_NOT_FOUND' && error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error; }
+    const load = createRequire(join(base, 'package.json'));
+    for (const name of [runtimePackageName, `@weber/${runtimeSuffix}`]) {
+      try { return dirname(load.resolve(`${name}/package.json`)); }
+      catch (error) { if (error.code !== 'MODULE_NOT_FOUND' && error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error; }
+    }
   }
 }
 export function resolveTool(name, project = process.cwd()) {

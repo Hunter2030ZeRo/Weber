@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { dirname, resolve, relative, join, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { importTool, resolveTool, root, sdk, checkout, sdkVersion, installedRuntime, runtimeExecutable, packageDirectory } from './toolchain.mjs';
+import { importTool, resolveTool, root, sdk, checkout, sdkPackageName, sdkVersion, installedRuntime, runtimeExecutable, packageDirectory } from './toolchain.mjs';
 import { projectDependencies } from './framework.mjs';
 import { weber } from './vite.mjs';
 
@@ -126,11 +126,13 @@ export async function init(project, template, backend) {
     vue: ['@vitejs/plugin-vue', 'vue-tsc'], svelte: ['@sveltejs/vite-plugin-svelte', 'svelte-check'],
     angular: ['@analogjs/vite-plugin-angular', '@angular/build', '@angular/compiler', '@angular/compiler-cli'],
   }[framework]];
+  // Keep application imports stable when publishing the SDK under a different npm scope.
+  const sdkSpec = process.env.WEBER_SDK_SPEC ?? (checkout ? `file:${sdk}` : `npm:${sdkPackageName}@${sdkVersion}`);
   await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'weber-app', private: true, type: 'module', scripts: {
     dev: 'weber dev .', check: 'weber check .', build: 'weber build .', start: 'weber run dist',
     package: 'npm run build && weber package dist package',
     ...(solid || template === 'dom' ? { 'build:aot': 'weber build . --aot', 'package:aot': 'npm run build:aot && weber package dist package' } : {}),
-  }, dependencies, devDependencies: { '@weber/sdk': process.env.WEBER_SDK_SPEC ?? (checkout ? `file:${sdk}` : sdkVersion), ...Object.fromEntries(tools.map(name => [name, spec[name]])) } }, null, 2));
+  }, dependencies, devDependencies: { '@weber/sdk': sdkSpec, ...Object.fromEntries(tools.map(name => [name, spec[name]])) } }, null, 2));
   const plugins = {
     react: { name: 'react', module: '@vitejs/plugin-react', named: false },
     vue: { name: 'vue', module: '@vitejs/plugin-vue', named: false },

@@ -4,6 +4,7 @@ import { openSync, closeSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, writeFile, realpath, rename } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { digest } from '../sdk/project.mjs';
+import { runtimePackageName, sdkPackageName } from '../sdk/toolchain.mjs';
 
 const root = process.cwd(), release = join(root, 'target/npm');
 const spec = JSON.parse(await readFile(join(release, 'release.json'), 'utf8'));
@@ -25,8 +26,8 @@ for (const item of spec.packages) {
   assert.equal(digest(await readFile(join(release, item.file))), item.sha256);
   await cp(join(release, item.file), join(releases, item.file));
 }
-const sdkFile = spec.packages.find(item => item.name === '@weber/sdk').file;
-const runtimeFile = spec.packages.find(item => item.name.startsWith('@weber/runtime-')).file;
+const sdkFile = spec.packages.find(item => item.name === sdkPackageName).file;
+const runtimeFile = spec.packages.find(item => item.name === runtimePackageName).file;
 const bootstrap = join(temporary, 'bootstrap'); await mkdir(bootstrap);
 await run('tar', ['-xzf', join(releases, sdkFile), '-C', bootstrap], temporary);
 const cli = join(bootstrap, 'package/cli.mjs');
@@ -43,7 +44,7 @@ const dist = join(project, 'dist');
 const originalManifest = await readFile(join(dist, 'app.json'), 'utf8');
 assert.equal(Boolean(JSON.parse(originalManifest).nativeUnit), false);
 const installedCli = join(project, 'node_modules/@weber/sdk/cli.mjs');
-await run(process.execPath, [installedCli, 'package', 'dist', 'package'], project, /Could not install @weber\/runtime-/, {
+await run(process.execPath, [installedCli, 'package', 'dist', 'package'], project, /Could not install @[^/]+\/runtime-/, {
   WEBER_CACHE_DIR: join(temporary, 'missing-weber-cache'), npm_config_offline: 'true', npm_config_cache: join(temporary, 'missing-npm-cache'),
 });
 await run('npm', ['run', 'build:aot'], project, /AOT compilation requires the Weber source checkout/);
@@ -52,7 +53,7 @@ await run('npm', ['install', '--save-dev', `file:../releases/${runtimeFile}`, ..
 await run('npm', ['run', 'package'], project);
 const bundleManifest = join(project, 'package/manifest.json');
 const originalBundle = await readFile(bundleManifest, 'utf8');
-const runtimeManifest = join(project, 'node_modules', spec.packages.find(item => item.name.startsWith('@weber/runtime-')).name, 'manifest.json');
+const runtimeManifest = join(project, 'node_modules', runtimePackageName, 'manifest.json');
 const originalRuntime = await readFile(runtimeManifest, 'utf8');
 const invalid = JSON.parse(originalRuntime); Object.values(invalid.privateLibraries)[0].sha256 = '0'.repeat(64);
 await writeFile(runtimeManifest, JSON.stringify(invalid));

@@ -5,7 +5,7 @@ the separate native runtime embeds Servo and SpiderMonkey. Node/npm are build
 tools, not prerequisites for the packaged JIT application.
 
 This version is not published to npm. Install the local SDK tarball and, on
-Linux x64, the local `@weber/runtime-linux-x64` tarball. No install scripts or
+Linux x64, the local `@hunter2030zero/runtime-linux-x64` tarball. No install scripts or
 runtime downloads are used. `WEBER_SDK_SPEC=file:/absolute/path/to/sdk.tgz`
 must select that tarball when creating a project with `weber init PROJECT workbench`.
 Generated TypeScript paths resolve from that project's `node_modules`.

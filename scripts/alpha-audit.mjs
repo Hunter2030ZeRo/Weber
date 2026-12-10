@@ -16,13 +16,13 @@ const manifest=await read(join(fixture.package,'manifest.json'));assert.equal(ma
 for(const [file,value]of Object.entries(manifest.privateLibraries))assert.equal(await hash(join(fixture.package,'lib',file)),value.sha256);
 const app=await read(join(fixture.package,'application/app.json'));for(const value of Object.values(app.assets))assert.equal(await hash(join(fixture.package,'application',value.file)),value.sha256);
 const code=await readFile(join(fixture.package,'application/web.js'),'utf8');for(const probe of ['alpha-begin','alpha-child','alpha-gesture-ready'])assert.ok(!code.includes(probe),'No acceptance probe in shipped Workbench');
-const sdk=release.packages.find(pkg=>pkg.name==='@weber/sdk');for(const file of sdk.files){const local=file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);assert.deepEqual(await readFile(join(fixture.project,'node_modules/@weber/sdk',file)),await readFile(local),file);}
+const sdk=release.packages.find(pkg=>pkg.name.endsWith('/sdk'));for(const file of sdk.files){const local=file==='LICENSE'?file:file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);assert.deepEqual(await readFile(join(fixture.project,'node_modules/@weber/sdk',file)),await readFile(local),file);}
 const ime=await read('artifacts/ime-native.json'),imeFixture=await read('artifacts/ime-workflow.json');
 assert.ok(ime.passed&&imeFixture.passed&&ime.installedSdk&&imeFixture.installed);
 assert.equal(ime.build.sourceHash,source.sourceHash);assert.equal(ime.sdkVersion,release.sdkVersion);
 assert.ok(ime.display.startsWith('isolated GNOME'));
 assert.equal(ime.results.length,13);assert.ok(ime.results.every(result=>result.passed));
-for(const project of [imeFixture.project,imeFixture.workbenchProject])for(const file of sdk.files){const local=file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);assert.deepEqual(await readFile(join(project,'node_modules/@weber/sdk',file)),await readFile(local),file);}
+for(const project of [imeFixture.project,imeFixture.workbenchProject])for(const file of sdk.files){const local=file==='LICENSE'?file:file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);assert.deepEqual(await readFile(join(project,'node_modules/@weber/sdk',file)),await readFile(local),file);}
 const hyprland=await read('artifacts/ime-hyprland-native.json'),editing=await read('artifacts/editing-hyprland-native.json'),reconversion=await read('artifacts/ime-reconversion-hyprland-native.json');
 for(const gate of [hyprland,editing,reconversion]){assert.ok(gate.passed);assert.equal(gate.build.sourceHash,source.sourceHash);assert.ok(gate.results.every(result=>result.passed));}
 const gnomeEditing=await read('artifacts/editing-gnome-native.json');assert.ok(gnomeEditing.passed);assert.equal(gnomeEditing.build.sourceHash,source.sourceHash);

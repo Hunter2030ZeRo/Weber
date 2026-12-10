@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { command, localHost } from './project.mjs';
 import { verifyRuntimeFiles } from './runtime-package.mjs';
-import { npmCommand, runtimeExecutable, runtimePackageName, runtimeTargetArch, runtimeTargetOs, sdkVersion } from './toolchain.mjs';
+import { npmCommand, runtimeExecutable, runtimePackageName, runtimeTargetArch, runtimeTargetOs, sdkScope, sdkVersion } from './toolchain.mjs';
 
 function cacheRoot() {
   if (process.env.WEBER_CACHE_DIR) return resolve(process.env.WEBER_CACHE_DIR);
@@ -46,7 +46,7 @@ export async function host(aot = false, project = process.cwd()) {
   if (aot) throw new Error('Experimental AOT requires a prepared source checkout and an AOT-enabled WEBER_HOST');
   if (!runtimeTargetOs || !runtimeTargetArch) throw new Error(`No managed Weber runtime for ${process.platform}-${process.arch}. Set WEBER_HOST to a compatible build.`);
 
-  const platform = join(cacheRoot(), 'runtimes', `${process.platform}-${process.arch}`);
+  const platform = join(cacheRoot(), 'runtimes', sdkScope.slice(1), `${process.platform}-${process.arch}`);
   const destination = join(platform, sdkVersion);
   const cached = await cachedRuntime(destination);
   if (cached) return cached;

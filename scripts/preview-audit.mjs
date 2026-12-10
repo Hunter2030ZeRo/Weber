@@ -23,8 +23,8 @@ const lifecycle200=await read('artifacts/lifecycle-200-workflow.json');assert.eq
 const patches=await read('artifacts/preview-patches.json');assert.equal(patches.passed,true);assert.equal(patches.patches.length,11);assert.equal(patches.compiledCheckoutMatchesCleanApply,true);
 for(const pkg of release.packages){
   assert.equal(await hash(join('target/npm',pkg.file)),pkg.sha256);
-  if(pkg.name==='@weber/sdk')for(const file of pkg.files){
-    const source=file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);
+  if(pkg.name.endsWith('/sdk'))for(const file of pkg.files){
+    const source=file==='LICENSE'?file:file.startsWith('templates/')?join('examples',file.slice(10)):join('sdk',file);
     for(const project of [fixture.project,clipboard.project,lifecycle.project,lifecycle200.project])assert.deepEqual(await readFile(join(project,'node_modules/@weber/sdk',file)),await readFile(source),`${project}: ${file}`);
   }
 }

@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { npmCommand, root, runtimeExecutable, runtimePackageName, sdkVersion } from '../sdk/toolchain.mjs';
+import { npmCommand, root, runtimeExecutable, runtimePackageName, sdkPackageName, sdkScope, sdkVersion } from '../sdk/toolchain.mjs';
 
 const execute = promisify(execFile);
 const release = join(root, 'target/npm');
@@ -24,7 +24,7 @@ for (const asset of metadata.packages) {
   const { stdout } = await execute('tar', ['-xOf', tarball, 'package/package.json']);
   packages.set(asset.name, { ...asset, tarball, manifest: JSON.parse(stdout) });
 }
-assert.ok(packages.has('@weber/create-app') && packages.has('@weber/sdk') && packages.has(runtimePackageName));
+assert.ok(packages.has(`${sdkScope}/create-app`) && packages.has(sdkPackageName) && packages.has(runtimePackageName));
 const registry = createServer((request, reply) => {
   const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
   const name = path.slice(1);
@@ -48,7 +48,8 @@ const registryUrl = `http://127.0.0.1:${registry.address().port}/`;
 const project = join(work, 'new project');
 const cache = join(work, 'Weber cache');
 const npmrc = join(work, 'npmrc');
-await writeFile(npmrc, `@weber:registry=${registryUrl}\n`);
+// Public npm serves the SDK and the dependency alias from the same registry.
+await writeFile(npmrc, `${sdkScope}:registry=${registryUrl}\n@weber:registry=${registryUrl}\n`);
 const env = { ...process.env, npm_config_userconfig: npmrc, npm_config_yes: 'true', npm_config_audit: 'false',
   npm_config_fund: 'false', npm_config_fetch_retries: '0', WEBER_CACHE_DIR: cache, XDG_DATA_HOME: join(work, 'data') };
 delete env.WEBER_HOST;
@@ -77,16 +78,18 @@ async function run(program, args, cwd, changes = {}, expected) {
 }
 
 const npm = (args, cwd = project, changes, expected) => run(...npmCommand(args), cwd, changes, expected);
-const runtimeDirectory = join(cache, 'runtimes', `${process.platform}-${process.arch}`, sdkVersion);
+const runtimeDirectory = join(cache, 'runtimes', sdkScope.slice(1), `${process.platform}-${process.arch}`, sdkVersion);
 try {
   const defaultProject = join(work, 'default-app');
-  await npm(['create', '@weber/app@latest', defaultProject], work);
+  const initializer = `${sdkScope}/app@latest`;
+  const expectedSdk = `npm:${sdkPackageName}@${sdkVersion}`;
+  await npm(['create', initializer, defaultProject], work);
   const defaultPackage = JSON.parse(await readFile(join(defaultProject, 'package.json'), 'utf8'));
-  assert.equal(defaultPackage.devDependencies['@weber/sdk'], sdkVersion);
+  assert.equal(defaultPackage.devDependencies['@weber/sdk'], expectedSdk);
   assert.ok(defaultPackage.dependencies['solid-js']);
-  await npm(['create', '@weber/app@latest', project, '--', 'dom'], work);
+  await npm(['create', initializer, project, '--', 'dom'], work);
   const pkg = JSON.parse(await readFile(join(project, 'package.json'), 'utf8'));
-  assert.equal(pkg.devDependencies['@weber/sdk'], sdkVersion);
+  assert.equal(pkg.devDependencies['@weber/sdk'], expectedSdk);
   await npm(['install', '--prefer-offline']);
   assert.equal(hits.get(runtimePackageName), undefined);
   await appendFile(join(project, 'src/main.ts'), String.raw`
@@ -139,7 +142,7 @@ setTimeout(() => {
 
   const module = pathToFileURL(join(project, 'node_modules/@weber/sdk/runtime-install.mjs')).href;
   const raceCache = join(work, 'concurrent cache');
-  const expectedRuntime = join(raceCache, 'runtimes', `${process.platform}-${process.arch}`, sdkVersion);
+  const expectedRuntime = join(raceCache, 'runtimes', sdkScope.slice(1), `${process.platform}-${process.arch}`, sdkVersion);
   const install = () => run(process.execPath, ['--input-type=module', '-e',
     `import { host } from ${JSON.stringify(module)}; console.log(await host());`],
   project, { ...offline, npm_config_cache: npmCache, WEBER_CACHE_DIR: raceCache });

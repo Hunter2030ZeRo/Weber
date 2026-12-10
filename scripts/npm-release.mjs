@@ -1,9 +1,9 @@
 // Build npm release artifacts without publishing them.
-import { cp, mkdir, mkdtemp, open, readFile, rm, writeFile, readdir } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, open, readFile, rename, rm, writeFile, readdir } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { basename, dirname, join, resolve } from 'node:path';
-import { npmCommand, root, runtimeExecutable, runtimePackageName, runtimeTargetArch, runtimeTargetOs, sdkVersion } from '../sdk/toolchain.mjs';
+import { npmCommand, root, runtimeExecutable, runtimePackageName, runtimeTargetArch, runtimeTargetOs, sdkPackageName, sdkScope, sdkVersion } from '../sdk/toolchain.mjs';
 import { atomicOutput, command, digest, localHost } from '../sdk/project.mjs';
 import { copyRuntime } from '../sdk/runtime-package.mjs';
 
@@ -27,7 +27,8 @@ await atomicOutput(output, 'release.json', async staging => {
     await cp(join(root, 'examples'), join(sdk, 'templates'), { recursive: true, filter: path => !['node_modules', 'dist', 'package', 'target'].includes(basename(path)) });
     for (const directory of [sdk, createApp]) await cp(join(root, 'LICENSE'), join(directory, 'LICENSE'));
     const initializer = JSON.parse(await readFile(join(createApp, 'package.json'), 'utf8'));
-    if (initializer.version !== sdkVersion || initializer.dependencies['@weber/sdk'] !== sdkVersion) throw new Error('The initializer and SDK versions must match');
+    if (initializer.name !== `${sdkScope}/create-app` || initializer.version !== sdkVersion ||
+        initializer.dependencies[sdkPackageName] !== sdkVersion) throw new Error('The initializer and SDK must use the same scope and version');
     await copyRuntime(binary, runtime, info);
     const runtimeManifestPath = join(runtime, 'manifest.json');
     const runtimeManifest = JSON.parse(await readFile(runtimeManifestPath, 'utf8'));
@@ -49,8 +50,11 @@ await atomicOutput(output, 'release.json', async staging => {
       const [result] = Array.isArray(metadata) ? metadata : Object.values(metadata);
       if (result.version !== sdkVersion) throw new Error(`Unexpected version of ${result.name}`);
       if (directory === runtime && !result.files.some(file => file.path === runtimeExecutable())) throw new Error('npm pack omitted the runtime executable');
-      packages.push({ name: result.name, version: result.version, file: result.filename, integrity: result.integrity,
-        sha256: digest(await readFile(join(staging, result.filename))), sizeBytes: result.size, unpackedBytes: result.unpackedSize, files: result.files.map(file => file.path) });
+      // Preserve the documented local archive names across registry scopes.
+      const file = `weber-${result.name.split('/').at(-1)}-${result.version}.tgz`;
+      if (file !== result.filename) await rename(join(staging, result.filename), join(staging, file));
+      packages.push({ name: result.name, version: result.version, file, integrity: result.integrity,
+        sha256: digest(await readFile(join(staging, file))), sizeBytes: result.size, unpackedBytes: result.unpackedSize, files: result.files.map(file => file.path) });
     }
     if ((await readdir(staging)).length !== packages.length) throw new Error('Unexpected npm release output');
     await writeFile(join(staging, 'release.json'), JSON.stringify({ schemaVersion: 1, sdkVersion, runtime: info, packages, published: false }, null, 2));

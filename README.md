@@ -49,8 +49,8 @@ needed for future Code-OSS/VS Code source ports; compatibility is not yet establ
 | Distribution | Local npm SDK/runtime packages and relocatable Linux application bundles with generated desktop launchers |
 
 **Platform status:** Linux x64 on Wayland is the implemented and tested target.
-Windows x64 and macOS have experimental native backends. Native desktop validation is pending. Weber is a developer alpha;
-the SDK and runtime packages are not published to npm.
+Windows x64 and macOS have experimental native backends. Native desktop validation is pending. Weber is a developer alpha,
+with Linux x64 as the first npm distribution target.
 
 Full rich-editor compatibility, accessibility and broader platform integration remain
 on the [beta roadmap](docs/beta-plan.md). Clipboard and text files support
@@ -68,7 +68,7 @@ application features from beta requirements and downstream desktop-shell work.
 ### Install from npm when the packages are available
 
 ```sh
-npm create @weber/app@latest my-app
+npm create @hunter2030zero/app@latest my-app
 cd my-app
 npm install
 npm run dev
