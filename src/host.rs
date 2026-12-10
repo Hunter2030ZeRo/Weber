@@ -556,6 +556,8 @@ struct Running {
     bridge: Rc<Bridge>,
     webview: WebView,
     context: Rc<WindowRenderingContext>,
+    #[cfg(target_os = "linux")]
+    prepared_editor_shaders: Cell<bool>,
     // Drop the foreign export before the winit-owned surface.
     _window_parent: Option<platform::WindowParent>,
     window: Arc<Window>,
@@ -649,6 +651,8 @@ impl Running {
             bridge,
             webview,
             context,
+            #[cfg(target_os = "linux")]
+            prepared_editor_shaders: Cell::new(false),
             _window_parent: parent,
             window,
             input: Input::default(),
@@ -926,6 +930,25 @@ impl App {
                 }
                 crate::native::Command::Close(id) => self.request_close(id, event_loop),
                 crate::native::Command::CloseConfirmed(id) => self.close(id, event_loop),
+                #[cfg(target_os = "linux")]
+                crate::native::Command::PrepareEditorShaders { id, generation } => {
+                    if std::env::var_os("WEBER_PREPARE_EDITOR_SHADERS").as_deref()
+                        == Some(std::ffi::OsStr::new("0"))
+                        || self.control.borrow().document_generation(id) != Some(generation)
+                    {
+                        continue;
+                    }
+                    if let Some((_, running)) = self
+                        .running
+                        .values()
+                        .find(|(candidate, _)| *candidate == id)
+                        && !running.prepared_editor_shaders.replace(true)
+                    {
+                        self.telemetry.measure("prepare-editor-shaders", || {
+                            running.webview.precache_editor_shaders();
+                        });
+                    }
+                }
                 command => {
                     let id = match &command {
                         crate::native::Command::Title(id, _)

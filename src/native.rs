@@ -64,6 +64,11 @@ pub enum Command {
     Title(u64, String),
     Resize(u64, u32, u32),
     PageZoom(u64, u16),
+    #[cfg(target_os = "linux")]
+    PrepareEditorShaders {
+        id: u64,
+        generation: u64,
+    },
     Maximize(u64, bool),
     Fullscreen(u64, bool),
     Resizable(u64, bool),
@@ -519,6 +524,25 @@ fn exchange_request(
                     options,
                 });
                 Ok(json!({ "id": id }))
+            }
+            #[cfg(target_os = "linux")]
+            Some("prepare-editor-shaders") => {
+                ensure!(
+                    id == source,
+                    "Shader preparation requires the calling window"
+                );
+                ensure!(
+                    crate::assets::application().is_some(),
+                    "Shader preparation requires a packaged app"
+                );
+                ensure!(control.commands.len() < 64, "Native command queue full");
+                let generation = control
+                    .document_generation(source)
+                    .ok_or_else(|| anyhow!("Calling document closed"))?;
+                control
+                    .commands
+                    .push_back(Command::PrepareEditorShaders { id, generation });
+                Ok(Value::Null)
             }
             Some(
                 "close" | "title" | "resize" | "maximize" | "fullscreen" | "resizable"

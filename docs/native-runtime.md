@@ -204,6 +204,16 @@ and reports compilation failures and warnings.
 `--build-info` advertises this support as `parallelModuleProtocol: 1`.
 `WEBER_PARALLEL_MODULES=0` selects normal compilation for diagnostics.
 
+## First document shaders
+
+On Linux, a packaged application's trusted top-level document can queue
+`prepare-editor-shaders` for its own window while loading an editor. The
+window's WebRender context prepares the clear, textured quad, simple text
+and fast composite programs once. The document generation is checked again
+before the queued work runs. Other shader variants still load on first use.
+
+`WEBER_PREPARE_EDITOR_SHADERS=0` disables preparation for diagnostics.
+
 ## Layer-shell probe
 
 With the layer-shell feature, `weber --layer-probe file:///absolute/panel.html`

@@ -1,0 +1,61 @@
+--- a/src/device/gl.rs
++++ b/src/device/gl.rs
+@@ -2646,6 +2646,7 @@
+                     error_log
+                 );
+                 self.gl.delete_program(program.id);
++                program.id = 0;
+                 return Err(ShaderError::Link(info.base_filename.to_owned(), error_log));
+             }
+ 
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -4056,6 +4056,14 @@
+         );
+     }
+ 
++    #[cfg(target_os = "linux")]
++    pub fn precache_editor_shaders(&mut self) -> Result<(), ShaderError> {
++        self.device.begin_frame();
++        let result = self.shaders.borrow_mut().precache_editor_shaders(&mut self.device);
++        self.device.end_frame();
++        result
++    }
++
+     pub fn debug_renderer(&mut self) -> Option<&mut DebugRenderer> {
+         self.debug.get_mut(&mut self.device)
+     }
+--- a/src/renderer/shade.rs
++++ b/src/renderer/shade.rs
+@@ -1087,6 +1087,31 @@
+         Ok(true)
+     }
+ 
++    #[cfg(target_os = "linux")]
++    pub(super) fn precache_editor_shaders(&mut self, device: &mut Device) -> Result<(), ShaderError> {
++        let simple_text = self.ps_text_run.simple;
++        let composite = self.composite.get_handle(
++            CompositeSurfaceFormat::Rgba,
++            ImageBufferKind::Texture2D,
++            CompositeFeatures::all(),
++        );
++        let dual_source = self.ps_text_run_dual_source.as_ref().map(|text| text.simple);
++        for handle in [self.ps_clear, self.ps_quad_textured, simple_text, composite]
++            .iter()
++            .copied()
++            .chain(dual_source)
++        {
++            let shader = self.loader.get(handle);
++            if let Err(error) = shader.precache(device, ShaderPrecacheFlags::FULL_COMPILE) {
++                if let Some(program) = shader.program.take() {
++                    device.delete_program(program);
++                }
++                return Err(error);
++            }
++        }
++        Ok(())
++    }
++
+     fn get_compositing_shader_index(buffer_kind: ImageBufferKind) -> usize {
+         buffer_kind as usize
+     }

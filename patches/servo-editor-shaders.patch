@@ -1,0 +1,35 @@
+--- a/components/paint/paint.rs
++++ b/components/paint/paint.rs
+@@ -754,6 +754,17 @@
+             .render(&self.time_profiler_chan);
+     }
+ 
++    #[cfg(target_os = "linux")]
++    pub fn precache_editor_shaders(&self, webview_id: WebViewId) {
++        let mut painter = self.painter_mut(webview_id.into());
++        painter.rendering_context.prepare_for_rendering();
++        if let Some(renderer) = painter.webrender_renderer.as_mut()
++            && let Err(error) = renderer.precache_editor_shaders()
++        {
++            log::warn!("First document shader preparation failed: {error:?}");
++        }
++    }
++
+     /// Get the message receiver for this [`Paint`].
+     pub fn receiver(&self) -> &RoutedReceiver<PaintMessage> {
+         &self.paint_receiver
+--- a/components/servo/webview.rs
++++ b/components/servo/webview.rs
+@@ -729,6 +729,12 @@
+     /// Paint the contents of this [`WebView`] into its [`RenderingContext`].
+     pub fn paint(&self) {
+         self.servo().paint().render(self.id());
++    }
++
++    /// Compile the basic text editor GPU programs in this view's rendering context.
++    #[cfg(target_os = "linux")]
++    pub fn precache_editor_shaders(&self) {
++        self.servo().paint().precache_editor_shaders(self.id());
+     }
+ 
+     /// Get the [`UserContentManager`] associated with this [`WebView`].
