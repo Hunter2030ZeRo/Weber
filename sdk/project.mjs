@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { dirname, resolve, relative, join, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { importTool, resolveTool, root, sdk, checkout, sdkVersion, installedRuntime, runtimeExecutable, runtimePackageName, packageDirectory } from './toolchain.mjs';
+import { importTool, resolveTool, root, sdk, checkout, sdkVersion, installedRuntime, runtimeExecutable, packageDirectory } from './toolchain.mjs';
 import { projectDependencies } from './framework.mjs';
 import { weber } from './vite.mjs';
 
@@ -15,7 +15,7 @@ export const command = (program, args, options = {}) => new Promise((resolveRun,
   child.once('error', reject);
   child.once('close', (code, signal) => code === 0 ? resolveRun() : reject(new Error(`${program} exited ${code ?? signal}`)));
 });
-export function host(aot = false, project = process.cwd()) {
+export function localHost(aot = false, project = process.cwd()) {
   if (process.env.WEBER_HOST) return resolve(process.env.WEBER_HOST);
   const runtime = installedRuntime(project);
   if (runtime && !aot) return join(runtime, runtimeExecutable());
@@ -25,12 +25,11 @@ export function host(aot = false, project = process.cwd()) {
   ] : process.platform === 'darwin' ? [
     'target/package/weber/weber', 'target/release/weber-servo', 'target/debug/weber-servo',
   ] : [
-  ...(aot ? ['target/package/weber-platform-aot/weber'] : ['target/package/weber-clipboard-jit/weber', 'target/package/weber-foundation-jit/weber', 'target/package/weber-platform-jit/weber']),
+  ...(aot ? ['target/package/weber-platform-aot/weber'] : ['target/package/weber/weber', 'target/package/weber-clipboard-jit/weber', 'target/package/weber-foundation-jit/weber', 'target/package/weber-platform-jit/weber']),
   ...(aot ? ['target/package/weber-beta-aot/weber'] : ['target/package/weber-beta-jit/weber']),
   'target/package/weber-bun/weber', 'target/package/weber-vite/weber', 'target/debug/weber-servo', 'target/package/weber-framework/weber',
   ]).map(path => join(root, path)).find(existsSync);
-  if (prepared) return prepared;
-  throw new Error(aot ? 'Experimental AOT requires a prepared source checkout and an AOT-enabled WEBER_HOST' : `Native runtime missing: install ${runtimePackageName} from the local Weber runtime tarball, or set WEBER_HOST to a prepared host`);
+  return prepared || undefined;
 }
 export async function metadata(project) {
   const config = JSON.parse(await readFile(join(project, 'weber.json'), 'utf8'));
@@ -99,7 +98,6 @@ export async function atomicOutput(destination, marker, work) {
 export async function init(project, template, backend) {
   if (!['solid', 'dom', 'react', 'vue', 'svelte', 'angular', 'shell', 'node', 'native', 'windows', 'notes', 'workbench'].includes(template)) throw new Error('Template must be solid, dom, react, vue, svelte, angular, shell, node, native, windows, notes or workbench');
   if (existsSync(project)) throw new Error('Project directory already exists');
-  if (!checkout && !process.env.WEBER_SDK_SPEC) throw new Error(`This SDK preview is not published: set WEBER_SDK_SPEC=file:/absolute/path/to/weber-sdk-${sdkVersion}.tgz before init`);
   const defaultBackend = { node: 'bun', native: 'native' }[template];
   if (backend && defaultBackend && backend !== defaultBackend) throw new Error(`The ${template} template requires its ${defaultBackend} backend`);
   const templates = join(checkout ? root : sdk, checkout ? 'examples' : 'templates');
@@ -132,7 +130,7 @@ export async function init(project, template, backend) {
     dev: 'weber dev .', check: 'weber check .', build: 'weber build .', start: 'weber run dist',
     package: 'npm run build && weber package dist package',
     ...(solid || template === 'dom' ? { 'build:aot': 'weber build . --aot', 'package:aot': 'npm run build:aot && weber package dist package' } : {}),
-  }, dependencies, devDependencies: { '@weber/sdk': process.env.WEBER_SDK_SPEC ?? `file:${sdk}`, ...Object.fromEntries(tools.map(name => [name, spec[name]])) } }, null, 2));
+  }, dependencies, devDependencies: { '@weber/sdk': process.env.WEBER_SDK_SPEC ?? (checkout ? `file:${sdk}` : sdkVersion), ...Object.fromEntries(tools.map(name => [name, spec[name]])) } }, null, 2));
   const plugins = {
     react: { name: 'react', module: '@vitejs/plugin-react', named: false },
     vue: { name: 'vue', module: '@vitejs/plugin-vue', named: false },

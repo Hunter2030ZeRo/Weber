@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { resolve, relative, join, dirname, sep } from 'node:path';
 import { root, checkout, sdkVersion, runtimeExecutable } from './toolchain.mjs';
 import { copyRuntime } from './runtime-package.mjs';
-import { metadata, check, withTarget, viteConfig, atomicOutput, inside, digest, command, host } from './project.mjs';
+import { metadata, check, withTarget, viteConfig, atomicOutput, inside, digest, command } from './project.mjs';
+import { host } from './runtime-install.mjs';
 import { projectDependencies } from './framework.mjs';
 import { buildBackend } from './backend-build.mjs';
 import { desktopEntry, macosInfoPlist, validateExecutableName } from './launcher.mjs';
@@ -82,7 +83,7 @@ export async function packageApp(source, output, executableName) {
     if (digest(await readFile(join(source, file))) !== hash) throw new Error(`Application file hash mismatch: ${file}`);
   }
   await atomicOutput(output, macos ? 'Contents/MacOS/manifest.json' : 'manifest.json', async staging => {
-    const binary = host(Boolean(manifest.nativeUnit));
+    const binary = await host(Boolean(manifest.nativeUnit));
     const info = JSON.parse((await promisify(execFile)(binary, ['--build-info'])).stdout);
     const expected = windows ? 'windows' : macos ? 'macos' : 'linux';
     if ((info.targetOs ?? 'linux') !== expected) throw new Error('The runtime target must match the packaging platform');

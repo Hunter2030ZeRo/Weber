@@ -1,4 +1,62 @@
-# Local npm distribution, SDK 0.6.0-alpha.3
+# npm distribution
+
+## Registry onboarding
+
+Once the packages are published to your registry, generate a project, install
+its dependencies, and open the development window:
+
+```sh
+npm create @weber/app@latest my-app -- react
+cd my-app
+npm install
+npm run dev
+```
+
+Omit the template to use Solid. Append `--backend bun` or `--backend native`
+after the template to opt into a backend. The generator pins its SDK version
+in the resulting `package.json`. Source-checkout scaffolding still points
+to the local SDK. Set `WEBER_SDK_SPEC` to generate a project with a different
+SDK dependency, for example a local tarball.
+
+`npm install`, `npm run check`, and the JIT `npm run build` do not fetch Weber's
+native runtime. The first `dev`, `start`, or `package` command that needs one
+installs `@weber/runtime-<os>-<cpu>@<sdk-version>` without running install
+scripts. npm verifies the archive integrity, then Weber checks the package
+version, native target, executable, and private library hashes. The complete
+runtime is moved into the per-user cache atomically. Later invocations can run
+offline using that cache.
+
+Weber first checks `WEBER_HOST`, an installed runtime package, and prepared
+source-checkout hosts. Set `WEBER_CACHE_DIR` to change the cache root. The
+defaults are `$XDG_CACHE_HOME/weber` or `~/.cache/weber` on Linux,
+`~/Library/Caches/Weber` on macOS, and `%LOCALAPPDATA%\Weber\Cache` on Windows.
+Registry and mirror settings can use npm's user configuration and environment.
+The managed runtime path covers the standard SpiderMonkey build. AOT uses a
+prepared AOT-enabled host and the source toolchain.
+
+An application package includes the selected runtime. Move the whole
+application bundle together. The user can run its app-specific executable
+without installing the Weber SDK or its cache.
+
+## Build release artifacts
+
+```sh
+node scripts/npm-release.mjs /path/to/prepared/weber
+```
+
+This creates `@weber/create-app`, `@weber/sdk`, and a matching platform runtime
+tarball in `target/npm/`. `release.json` contains the archive hashes, package
+versions, npm integrity values, and native build identity. Build the runtime
+artifact on each supported target and publish runtime packages before the SDK
+and initializer. Publish the platform-independent SDK and initializer once per
+version. Linux x64 is the verified runtime target for this workflow.
+
+Run `node scripts/npm-onboarding-smoke.mjs` in KDE Wayland after building the
+tarballs. It serves these packages from a disposable loopback npm registry and
+checks scaffolding, cold installation, warm offline launch, relocation, and
+integrity failure.
+
+## Local npm distribution
 
 Weber has two distribution layers: the JS/TS SDK and CLI are npm development
 dependencies; the native Servo/SpiderMonkey runtime is platform-specific.
@@ -7,10 +65,10 @@ dependencies; the native Servo/SpiderMonkey runtime is platform-specific.
 compiled app into a relocatable application directory. The end user does not
 need Node/npm/Bun for a JIT app without a Bun backend.
 
-These are local developer alpha artifacts, not published registry packages:
+The developer alpha can also be used directly from local artifacts:
 
-- `target/npm/weber-sdk-0.6.0-alpha.3.tgz`: SDK, CLI, six templates and pinned defaults.
-- `target/npm/weber-runtime-linux-x64-0.6.0-alpha.3.tgz`: JIT executable, private native
+- `target/npm/weber-sdk-0.6.0-alpha.5.tgz`: SDK, CLI, templates and pinned defaults.
+- `target/npm/weber-runtime-linux-x64-0.6.0-alpha.5.tgz`: JIT executable, private native
   libraries, existing notices and Servo patches. No Hermes or install scripts.
 - `target/npm/release.json`: artifact hashes, sizes, file lists and native build
   identity. Native protocol versions are independent of the SDK package version.
@@ -27,12 +85,12 @@ It may be relative to the new project (the distribution test uses sibling
 tarballs), allowing the complete project and tarballs to move together.
 
 ```sh
-WEBER_SDK_SPEC=file:/absolute/path/weber/target/npm/weber-sdk-0.6.0-alpha.3.tgz \
-  npm exec --package=/absolute/path/weber/target/npm/weber-sdk-0.6.0-alpha.3.tgz -- \
+WEBER_SDK_SPEC=file:/absolute/path/weber/target/npm/weber-sdk-0.6.0-alpha.5.tgz \
+  npm exec --package=/absolute/path/weber/target/npm/weber-sdk-0.6.0-alpha.5.tgz -- \
   weber init /path/my-notes notes
 cd /path/my-notes
 npm install
-npm install --save-dev /absolute/path/weber/target/npm/weber-runtime-linux-x64-0.6.0-alpha.3.tgz
+npm install --save-dev /absolute/path/weber/target/npm/weber-runtime-linux-x64-0.6.0-alpha.5.tgz
 npm run dev
 npm run build
 npm run package

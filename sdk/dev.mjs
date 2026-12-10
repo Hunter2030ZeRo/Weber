@@ -3,12 +3,13 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { metadata, withTarget, viteConfig, host } from './project.mjs';
+import { metadata, withTarget, viteConfig } from './project.mjs';
+import { host } from './runtime-install.mjs';
 import { buildBackend } from './backend-build.mjs';
 
 export async function dev(project) {
-  const binary = host(false, project);
   const { config: application } = await metadata(project);
+  const binary = await host(false, project);
   const temporary = application.backend ? await mkdtemp(join(tmpdir(), 'weber-backend-dev-')) : undefined;
   let backend;
   try { if (temporary) backend = await buildBackend(project, application, temporary, { release: false }); }

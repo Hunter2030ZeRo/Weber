@@ -1,7 +1,10 @@
 {
   "name": "@weber/sdk",
   "version": "0.6.0-alpha.5",
-  "private": true,
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
     "weber": "cli.mjs"
@@ -12,9 +15,11 @@
     "defaults.json",
     "templates",
     "README.md",
-    "*.mts"
+    "*.mts",
+    "LICENSE"
   ],
   "exports": {
+    "./init": "./init.mjs",
     "./runtime": "./runtime.ts",
     "./solid": "./solid.ts",
     "./dev": "./dev.ts",

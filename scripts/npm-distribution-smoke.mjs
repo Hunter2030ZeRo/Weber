@@ -34,7 +34,7 @@ for (const name of ['solid', 'dom', 'node', 'windows', 'notes']) {
   await run(process.execPath, [cli, 'init', join(temporary, name), name], temporary, undefined, { WEBER_SDK_SPEC: `file:../releases/${sdkFile}` });
 }
 let project = join(temporary, 'notes');
-const npmOptions = ['--offline', '--cache', '/tmp/weber-vite-npm-cache', '--no-audit', '--no-fund'];
+const npmOptions = ['--offline', '--cache', process.env.npm_config_cache ?? '/tmp/weber-vite-npm-cache', '--no-audit', '--no-fund'];
 await run('npm', ['install', ...npmOptions], project);
 assert.ok((await realpath(join(project, 'node_modules/@weber/sdk'))).startsWith(project + '/'));
 await run('npm', ['run', 'check'], project);
@@ -43,7 +43,9 @@ const dist = join(project, 'dist');
 const originalManifest = await readFile(join(dist, 'app.json'), 'utf8');
 assert.equal(Boolean(JSON.parse(originalManifest).nativeUnit), false);
 const installedCli = join(project, 'node_modules/@weber/sdk/cli.mjs');
-await run(process.execPath, [installedCli, 'package', 'dist', 'package'], project, /Native runtime missing/);
+await run(process.execPath, [installedCli, 'package', 'dist', 'package'], project, /Could not install @weber\/runtime-/, {
+  WEBER_CACHE_DIR: join(temporary, 'missing-weber-cache'), npm_config_offline: 'true', npm_config_cache: join(temporary, 'missing-npm-cache'),
+});
 await run('npm', ['run', 'build:aot'], project, /AOT compilation requires the Weber source checkout/);
 assert.equal(await readFile(join(dist, 'app.json'), 'utf8'), originalManifest);
 await run('npm', ['install', '--save-dev', `file:../releases/${runtimeFile}`, ...npmOptions], project);

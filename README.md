@@ -65,7 +65,22 @@ application features from beta requirements and downstream desktop-shell work.
 
 ## Get started
 
-### 1. Build Weber
+### Install from npm when the packages are available
+
+```sh
+npm create @weber/app@latest my-app
+cd my-app
+npm install
+npm run dev
+```
+
+The initializer pins the SDK in the project. The first dev, start, or package
+command installs the matching prebuilt runtime for the current OS and CPU and
+stores it in the Weber cache. The same version is reused across projects.
+See the [npm distribution guide](docs/npm-distribution.md) for registry setup,
+release artifacts, and the local checkout workflow used during this alpha.
+
+### 1. Build Weber from source
 
 Use a Linux Wayland session. Building from source requires Rust/Cargo, a C/C++
 toolchain, CMake/Ninja, Git, Python 3, pkg-config, Node.js and pnpm, together with

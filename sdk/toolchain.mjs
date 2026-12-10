@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -9,6 +9,18 @@ export const checkout = existsSync(join(root, 'scripts/package.py')) && existsSy
 export const sdkVersion = JSON.parse(readFileSync(join(sdk, 'package.json'), 'utf8')).version;
 export const runtimeExecutable = (windows = process.platform === 'win32') => windows ? 'weber.exe' : 'weber';
 export const runtimePackageName = `@weber/runtime-${process.platform}-${process.arch}`;
+export const runtimeTargetOs = { linux: 'linux', win32: 'windows', darwin: 'macos' }[process.platform];
+export const runtimeTargetArch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
+
+export function npmCommand(args) {
+  const entry = process.env.npm_execpath;
+  if (entry && basename(entry) === 'npm-cli.js' && existsSync(entry)) return [process.execPath, [entry, ...args]];
+  if (process.platform !== 'win32') return ['npm', args];
+  // Invoke the script directly to avoid cmd.exe command-line interpretation.
+  const bundled = join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
+  if (existsSync(bundled)) return [process.execPath, [bundled, ...args]];
+  throw new Error('Could not locate npm. Run Weber through npm or install npm with Node.js.');
+}
 export function installedRuntime(project = process.cwd()) {
   for (const base of [resolve(project), sdk]) {
     try { return dirname(createRequire(join(base, 'package.json')).resolve(`${runtimePackageName}/package.json`)); }
