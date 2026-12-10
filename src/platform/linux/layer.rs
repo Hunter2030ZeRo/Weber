@@ -49,6 +49,7 @@ impl servo::EventLoopWaker for Waker {
     }
 }
 struct Delegate {
+    bridge: Rc<crate::bridge::Bridge>,
     sender: channel::Sender<Wake>,
     frame: Cell<bool>,
     telemetry: Rc<crate::telemetry::Telemetry>,
@@ -58,11 +59,12 @@ struct Delegate {
 impl WebViewDelegate for Delegate {
     fn weber_host_call(
         &self,
-        _: WebView,
+        webview: WebView,
         payload: String,
-        _: servo::WeberDomQuery,
+        query: servo::WeberDomQuery,
     ) -> Option<String> {
-        if !self.panel || payload.len() > 65536 {
+        if !self.panel || payload.len() > 65536 || !self.bridge.authorize(&webview, query.source())
+        {
             return None;
         }
         let message: serde_json::Value = serde_json::from_str(&payload).ok()?;
@@ -74,9 +76,18 @@ impl WebViewDelegate for Delegate {
             _ => Some(r#"{"ok":false,"error":{"name":"PanelCapabilityError","message":"Panel supports its app backend; native window APIs require a normal window"}}"#.into()),
         }
     }
-    fn request_navigation(&self, _: WebView, request: servo::NavigationRequest) {
+    fn notify_weber_document_changed(&self, _: WebView, pipeline: servo::PipelineId) {
+        if self.bridge.commit(pipeline) {
+            crate::backend::close_window(1);
+        }
+    }
+
+    fn request_navigation(&self, webview: WebView, request: servo::NavigationRequest) {
         if self.panel && request.url != self.url {
-            let close = request.url.as_str() == "weber://close";
+            let close = request.url.as_str() == "weber://close"
+                && request.weber_source_pipeline().is_some_and(|pipeline| {
+                    self.bridge.allows_navigation_action(&webview, pipeline)
+                });
             request.deny();
             if close {
                 let _ = self.sender.send(Wake::Close);
@@ -487,7 +498,18 @@ fn run_surface(url: String, panel: bool) -> Result<()> {
                     Wake::Backend => {
                         if let Some(view) = &state.view {
                             for (owner, event) in crate::backend::take_events() {
-                                view.evaluate_javascript(format!("window.dispatchEvent(new CustomEvent('weber:backend-events', {{detail:[{}]}}))", event), move |_| crate::backend::acknowledge(owner));
+                                let bridge = state.delegate.bridge.clone();
+                                if let Some(document) = bridge.document() {
+                                    view.evaluate_javascript_for_weber_document(
+                                        document.pipeline,
+                                        format!("window.dispatchEvent(new CustomEvent('weber:backend-events', {{detail:[{event}]}}))"),
+                                        move |_| {
+                                            if bridge.document() == Some(document) {
+                                                crate::backend::acknowledge(owner);
+                                            }
+                                        },
+                                    );
+                                }
                             }
                         }
                     }
@@ -502,6 +524,7 @@ fn run_surface(url: String, panel: bool) -> Result<()> {
         servo: None,
         context: None,
         delegate: Rc::new(Delegate {
+            bridge: Rc::new(crate::bridge::Bridge::new(&url)),
             sender: sender.clone(),
             frame: Cell::new(false),
             telemetry: Rc::new(crate::telemetry::Telemetry::new(Instant::now())),

@@ -91,9 +91,21 @@ Requests are bounded/deferred until the script callback returns. At most 16
 windows and 64 queued commands are accepted; dimensions are 64..8192 logical
 pixels. IDs are process-session IDs, not OS window handles. Closing one window
 keeps other windows running. Closing the last exits the app and reaps its backend.
-A per-launch native capability is injected into packaged/development HTML;
-missing/invalid capabilities are rejected. This is trusted native application
-code, not an untrusted-web-page sandbox.
+Packaged HTML and the SDK's explicitly authorized loopback development server
+provide a per-launch native capability. Servo also verifies the actual calling
+realm and attaches the active document's WebView, browsing-context and pipeline
+identity. The host accepts the launch origin and the top-level document of
+that window. Frames and standalone URLs have no native bridge access. This
+policy also covers the internal navigation-based host commands.
+
+Committing a different top-level document invalidates the previous document's
+pending backend, file, clipboard, storage and system responses as well as its
+subscriptions. Asynchronous host events target the original Servo pipeline.
+Same-document history changes retain their state. The policy runs in the
+existing process and supplements the launch token; OS sandboxing is separate.
+The host reports this policy as `nativeBridgeDocumentProtocol: 1` in
+`--build-info`. Run `python3 scripts/bridge-native.py target/release/weber-servo`
+in a Wayland session to check frame isolation and document replacement.
 
 ## Memory after window and Worker teardown
 

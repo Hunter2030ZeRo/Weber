@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use anyhow::{Result, anyhow};
 use euclid::Scale;
 use servo::{
-    RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
+    PipelineId, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
     WindowRenderingContext,
 };
 use url::Url;
@@ -17,7 +17,7 @@ use winit::{
     window::{ActivationToken, Fullscreen, Window, WindowId},
 };
 
-use crate::{input::Input, platform};
+use crate::{bridge::Bridge, input::Input, platform};
 
 #[derive(Debug)]
 pub enum Wake {
@@ -49,6 +49,7 @@ impl servo::EventLoopWaker for Waker {
 }
 
 struct Delegate {
+    bridge: Rc<Bridge>,
     window: Arc<Window>,
     id: u64,
     control: crate::native::Shared,
@@ -162,10 +163,14 @@ impl Drop for QueryScope {
 impl Delegate {
     fn host_exchange(
         &self,
+        webview: &WebView,
         payload: &[u8],
         query: servo::WeberDomQuery,
         binary: bool,
     ) -> Option<Vec<u8>> {
+        if !self.bridge.authorize(webview, query.source()) {
+            return None;
+        }
         let _native_scope = crate::native::Scope::enter(&self.control, self.id);
         if payload.len() > crate::files::MAX_PAYLOAD {
             return None;
@@ -323,19 +328,19 @@ impl WebViewDelegate for Delegate {
 
     fn weber_host_call(
         &self,
-        _: WebView,
+        webview: WebView,
         payload: String,
         query: servo::WeberDomQuery,
     ) -> Option<String> {
-        String::from_utf8(self.host_exchange(payload.as_bytes(), query, false)?).ok()
+        String::from_utf8(self.host_exchange(&webview, payload.as_bytes(), query, false)?).ok()
     }
     fn weber_host_bytes(
         &self,
-        _: WebView,
+        webview: WebView,
         payload: Vec<u8>,
         query: servo::WeberDomQuery,
     ) -> Option<Vec<u8>> {
-        self.host_exchange(&payload, query, true)
+        self.host_exchange(&webview, &payload, query, true)
     }
     fn notify_new_frame_ready(&self, _: WebView) {
         self.telemetry.frame();
@@ -351,28 +356,39 @@ impl WebViewDelegate for Delegate {
             .update(self.id, window_info(self.id, &self.window));
         self.control.borrow_mut().wake();
     }
-    fn request_navigation(&self, webview: WebView, request: servo::NavigationRequest) {
-        #[cfg(not(feature = "aot"))]
-        let _ = &webview;
-        let _native_scope = crate::native::Scope::enter(&self.control, self.id);
-        if request.url.scheme() != "weber" {
-            crate::backend::close_window(self.id);
-            crate::storage::close_window(self.id);
-            crate::platform::clipboard::close_window(self.id);
-            crate::platform::files::close_window(self.id);
-            crate::platform::system::close_window(self.id);
-            self.control.borrow_mut().detach(self.id);
-            #[cfg(feature = "aot")]
-            if self.active.replace(false)
-                && let Err(error) = self.runtime.borrow_mut().pin_mut().dom_dispose()
-            {
-                log::error!("DOM navigation cleanup: {error}");
-            }
+    fn notify_weber_document_changed(&self, _: WebView, pipeline: PipelineId) {
+        if !self.bridge.commit(pipeline) {
             return;
         }
+        crate::backend::close_window(self.id);
+        crate::storage::close_window(self.id);
+        crate::platform::clipboard::close_window(self.id);
+        crate::platform::files::close_window(self.id);
+        crate::platform::system::close_window(self.id);
+        self.control.borrow_mut().detach(self.id);
+        #[cfg(feature = "aot")]
+        if self.active.replace(false)
+            && let Err(error) = self.runtime.borrow_mut().pin_mut().dom_dispose()
+        {
+            log::error!("DOM navigation cleanup: {error}");
+        }
+    }
+    fn request_navigation(&self, webview: WebView, request: servo::NavigationRequest) {
+        if request.url.scheme() != "weber" {
+            return;
+        }
+        let pipeline = request
+            .weber_source_pipeline()
+            .filter(|&pipeline| self.bridge.allows_navigation_action(&webview, pipeline));
         let action = request.url.host_str().unwrap_or("").to_owned();
         let url = request.url.clone();
         request.deny();
+        let Some(pipeline) = pipeline else {
+            return;
+        };
+        #[cfg(not(feature = "aot"))]
+        let _ = pipeline;
+        let _native_scope = crate::native::Scope::enter(&self.control, self.id);
         if action == "telemetry" {
             if let Some((_, data)) = url.query_pairs().find(|(key, _)| key == "data")
                 && data.len() <= 65536
@@ -399,7 +415,8 @@ impl WebViewDelegate for Delegate {
         match action.as_str() {
             #[cfg(feature = "aot")]
             "dom-profile" => {
-                webview.evaluate_javascript(
+                webview.evaluate_javascript_for_weber_document(
+                    pipeline,
                     format!(
                         "{}\nwindow.dispatchEvent(new Event('weber:profile-ready'))",
                         [include_str!("wire.js"), include_str!("dom_adapter.js")].join("\n")
@@ -423,7 +440,8 @@ impl WebViewDelegate for Delegate {
             }
             #[cfg(feature = "aot")]
             "increment" => match self.runtime.borrow_mut().pin_mut().increment(1) {
-                Ok(value) => webview.evaluate_javascript(
+                Ok(value) => webview.evaluate_javascript_for_weber_document(
+                    pipeline,
                     format!(
                         "window.dispatchEvent(new CustomEvent('weber:aot', {{detail:{value}}}))"
                     ),
@@ -535,6 +553,7 @@ impl WebViewDelegate for Delegate {
 
 struct Running {
     id: u64,
+    bridge: Rc<Bridge>,
     webview: WebView,
     context: Rc<WindowRenderingContext>,
     // Drop the foreign export before the winit-owned surface.
@@ -597,6 +616,7 @@ impl Running {
             && url.host_str() == Some("127.0.0.1")
             && std::env::var_os("WEBER_NATIVE_CAPABILITY").is_some())
         .then(|| url.origin().ascii_serialization());
+        let bridge = Rc::new(Bridge::new(&url));
         let webview = WebViewBuilder::new(servo, context.clone())
             .url(url)
             .clipboard_delegate(Rc::new(Clipboard {
@@ -605,6 +625,7 @@ impl Running {
                 development_origin,
             }))
             .delegate(Rc::new(Delegate {
+                bridge: bridge.clone(),
                 window: Arc::clone(&window),
                 id,
                 control,
@@ -625,6 +646,7 @@ impl Running {
         servo.spin_event_loop();
         Ok(Self {
             id,
+            bridge,
             webview,
             context,
             _window_parent: parent,
@@ -829,8 +851,10 @@ impl App {
                     .running
                     .values()
                     .find(|(candidate, _)| *candidate == id)
+                && let Some(document) = running.bridge.document()
             {
-                running.webview.evaluate_javascript(
+                running.webview.evaluate_javascript_for_weber_document(
+                    document.pipeline,
                     format!("globalThis.weberCloseRequested?.({event})"),
                     |result| {
                         if let Err(error) = result {
@@ -1001,11 +1025,15 @@ impl App {
     fn deliver_window_state(&self) {
         let deliveries = self.control.borrow_mut().deliveries();
         for (owner, generation, snapshot) in deliveries {
-            if let Some((_, running)) = self.running.values().find(|(id, _)| *id == owner) {
+            if let Some((_, running)) = self.running.values().find(|(id, _)| *id == owner)
+                && let Some(document) = running.bridge.document()
+            {
                 let control = self.control.clone();
-                running.webview.evaluate_javascript(format!("window.dispatchEvent(new CustomEvent('weber:window-state', {{detail:{snapshot}}}))"), move |result| {
-                    control.borrow_mut().acknowledge(owner, generation, result.is_ok());
-                });
+                running.webview.evaluate_javascript_for_weber_document(
+                    document.pipeline,
+                    format!("window.dispatchEvent(new CustomEvent('weber:window-state', {{detail:{snapshot}}}))"),
+                    move |result| control.borrow_mut().acknowledge(owner, generation, result.is_ok()),
+                );
             }
         }
     }
@@ -1153,8 +1181,22 @@ impl ApplicationHandler<Wake> for App {
             }
             Wake::Backend => {
                 for (owner, event) in crate::backend::take_events() {
-                    if let Some((_, running)) = self.running.values().find(|(id, _)| *id == owner) {
-                        running.webview.evaluate_javascript(format!("window.dispatchEvent(new CustomEvent('weber:backend-events', {{detail:[{}]}}))", event), move |result| { crate::backend::acknowledge(owner); if let Err(error) = result { log::warn!("Backend event delivery: {error:?}"); } });
+                    if let Some((_, running)) = self.running.values().find(|(id, _)| *id == owner)
+                        && let Some(document) = running.bridge.document()
+                    {
+                        let bridge = running.bridge.clone();
+                        running.webview.evaluate_javascript_for_weber_document(
+                            document.pipeline,
+                            format!("window.dispatchEvent(new CustomEvent('weber:backend-events', {{detail:[{event}]}}))"),
+                            move |result| {
+                                if bridge.document() == Some(document) {
+                                    crate::backend::acknowledge(owner);
+                                }
+                                if let Err(error) = result {
+                                    log::debug!("Backend event delivery: {error:?}");
+                                }
+                            },
+                        );
                     }
                 }
             }

@@ -1,0 +1,390 @@
+diff --git a/components/shared/embedder/lib.rs b/components/shared/embedder/lib.rs
+--- a/components/shared/embedder/lib.rs
++++ b/components/shared/embedder/lib.rs
+@@ -36,7 +36,7 @@
+ use servo_base::generic_channel::{
+     GenericCallback, GenericSender, GenericSharedMemory, SendResult,
+ };
+-use servo_base::id::{PipelineId, WebViewId};
++use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
+ use servo_geometry::{DeviceIndependentIntRect, DeviceIndependentIntSize};
+ use servo_url::ServoUrl;
+ use strum::{EnumMessage, IntoStaticStr};
+@@ -477,9 +477,23 @@
+     Query(String, GenericSender<Option<String>>),
+ }
+ 
++/// Document identity derived from the calling Window, outside the JS payload.
++#[derive(Clone, Deserialize, Serialize)]
++pub struct WeberBridgeSource {
++    pub pipeline: PipelineId,
++    pub frame: BrowsingContextId,
++    pub url: ServoUrl,
++}
++
+ /// A scoped route to the originating script realm, not the Servo event loop.
+ #[derive(Clone)]
+-pub struct WeberDomQuery(pub GenericSender<WeberHostReply>);
++pub struct WeberDomQuery(pub GenericSender<WeberHostReply>, pub WeberBridgeSource);
++
++impl WeberDomQuery {
++    pub fn source(&self) -> &WeberBridgeSource {
++        &self.1
++    }
++}
+ 
+ impl WeberDomQuery {
+     pub fn query_bytes(&self, payload: Vec<u8>) -> Option<Vec<u8>> {
+@@ -526,8 +540,8 @@
+     /// way that makes them impossible to mistake for browser UI.
+     ShowSimpleDialog(WebViewId, SimpleDialogRequest),
+     /// A synchronous Weber host call. Always reply, including when unsupported.
+-    WeberHostCall(WebViewId, String, GenericSender<WeberHostReply>),
+-    WeberHostBytes(WebViewId, Vec<u8>, GenericSender<WeberHostReply>),
++    WeberHostCall(WebViewId, WeberBridgeSource, String, GenericSender<WeberHostReply>),
++    WeberHostBytes(WebViewId, WeberBridgeSource, Vec<u8>, GenericSender<WeberHostReply>),
+     /// Request to (un)register protocol handler by page content.
+     AllowProtocolHandlerRequest(
+         WebViewId,
+diff --git a/components/script/dom/window/window.rs b/components/script/dom/window/window.rs
+--- a/components/script/dom/window/window.rs
++++ b/components/script/dom/window/window.rs
+@@ -1421,6 +1421,7 @@
+         payload: CustomAutoRooterGuard<js::typedarray::Uint8Array>,
+         query: RootedCallback<WeberDOMBytes>,
+     ) -> Option<script_bindings::trace::RootedTraceableBox<js::typedarray::HeapUint8Array>> {
++        let source = self.weber_bridge_source()?;
+         let bytes = payload.as_slice_safe(cx.no_gc())?;
+         if bytes.len() > 1_048_576 {
+             return None;
+@@ -1430,6 +1431,7 @@
+             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone())?;
+         self.send_to_embedder(EmbedderMsg::WeberHostBytes(
+             self.webview_id(),
++            source,
+             bytes,
+             sender,
+         ));
+@@ -1488,6 +1490,7 @@
+         payload: DOMString,
+         query: Option<RootedCallback<WeberDOMQuery>>,
+     ) -> Option<DOMString> {
++        let source = self.weber_bridge_source()?;
+         let payload = String::from(payload);
+         // Native text/document envelopes include JSON escaping and metadata.
+         // The embedder applies the smaller operation-specific quotas; retain
+@@ -1499,6 +1502,7 @@
+             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone())?;
+         self.send_to_embedder(EmbedderMsg::WeberHostCall(
+             self.webview_id(),
++            source,
+             payload,
+             sender,
+         ));
+@@ -3805,6 +3809,29 @@
+     /// <https://html.spec.whatwg.org/multipage/#top-level-browsing-context>
+     pub(crate) fn is_top_level(&self) -> bool {
+         self.parent_info.is_none()
++    }
++
++    fn weber_bridge_source(&self) -> Option<embedder_traits::WeberBridgeSource> {
++        // The receiver can be a same-origin parent Window. Verify the
++        // calling realm independently of the receiver object.
++        let caller = GlobalScope::incumbent()?;
++        if !std::ptr::eq(&*caller, self.as_global_scope()) {
++            return None;
++        }
++        let document = self.Document();
++        let frame = document.browsing_context()?.browsing_context_id();
++        if frame != BrowsingContextId::from(self.webview_id()) || !document.is_fully_active() {
++            return None;
++        }
++        let url = document.url();
++        if document.origin().immutable() != &url.origin() {
++            return None;
++        }
++        Some(embedder_traits::WeberBridgeSource {
++            pipeline: self.pipeline_id(),
++            frame,
++            url,
++        })
+     }
+ 
+     /// Layout viewport part of:
+diff --git a/components/servo/servo.rs b/components/servo/servo.rs
+--- a/components/servo/servo.rs
++++ b/components/servo/servo.rs
+@@ -537,24 +537,24 @@
+                     webview.delegate().notify_worker_runtime_released(webview);
+                 }
+             },
+-            EmbedderMsg::WeberHostBytes(webview_id, payload, sender) => {
++            EmbedderMsg::WeberHostBytes(webview_id, source, payload, sender) => {
+                 let reply = self.get_webview_handle(webview_id).and_then(|webview| {
+                     webview.delegate().weber_host_bytes(
+                         webview,
+                         payload,
+-                        WeberDomQuery(sender.clone()),
++                        WeberDomQuery(sender.clone(), source),
+                     )
+                 });
+                 if let Err(error) = sender.send(WeberHostReply::FinalBytes(reply)) {
+                     log::warn!("Weber bytes reply failed: {error:?}");
+                 }
+             },
+-            EmbedderMsg::WeberHostCall(webview_id, payload, sender) => {
++            EmbedderMsg::WeberHostCall(webview_id, source, payload, sender) => {
+                 let reply = self.get_webview_handle(webview_id).and_then(|webview| {
+                     webview.delegate().weber_host_call(
+                         webview,
+                         payload,
+-                        WeberDomQuery(sender.clone()),
++                        WeberDomQuery(sender.clone(), source),
+                     )
+                 });
+                 if let Err(error) = sender.send(WeberHostReply::Final(reply)) {
+@@ -904,12 +904,14 @@
+             ConstellationToEmbedderMsg::AllowNavigationRequest(
+                 webview_id,
+                 pipeline_id,
++                weber_source_pipeline,
+                 servo_url,
+             ) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     let request = NavigationRequest {
+                         url: servo_url.into_url(),
+                         pipeline_id,
++                        weber_source_pipeline,
+                         constellation_proxy: self.constellation_proxy.clone(),
+                         response_sent: false,
+                     };
+@@ -961,11 +963,12 @@
+             },
+             ConstellationToEmbedderMsg::HistoryChanged(
+                 webview_id,
++                pipeline_id,
+                 new_back_forward_list,
+                 current_list_index,
+             ) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+-                    webview.set_history(new_back_forward_list, current_list_index);
++                    webview.set_history(pipeline_id, new_back_forward_list, current_list_index);
+                 }
+             },
+             ConstellationToEmbedderMsg::Panic(webview_id, reason, backtrace) => {
+diff --git a/components/constellation/embedder.rs b/components/constellation/embedder.rs
+--- a/components/constellation/embedder.rs
++++ b/components/constellation/embedder.rs
+@@ -37,9 +37,9 @@
+     /// Whether or not to allow script to open a new tab/browser
+     AllowOpeningWebView(WebViewId, GenericSender<Option<NewWebViewDetails>>),
+     /// Whether or not to allow a pipeline to load a url.
+-    AllowNavigationRequest(WebViewId, PipelineId, ServoUrl),
++    AllowNavigationRequest(WebViewId, PipelineId, Option<PipelineId>, ServoUrl),
+     /// The history state has changed.
+-    HistoryChanged(WebViewId, Vec<ServoUrl>, usize),
++    HistoryChanged(WebViewId, PipelineId, Vec<ServoUrl>, usize),
+     /// A pipeline exited, whether cleanly or because its content process died.
+     PipelineExited(PipelineId),
+ }
+diff --git a/components/constellation/constellation.rs b/components/constellation/constellation.rs
+--- a/components/constellation/constellation.rs
++++ b/components/constellation/constellation.rs
+@@ -1406,10 +1406,11 @@
+             },
+             EmbedderToConstellationMessage::EvaluateJavaScript(
+                 webview_id,
++                document,
+                 evaluation_id,
+                 script,
+             ) => {
+-                self.handle_evaluate_javascript(webview_id, evaluation_id, script);
++                self.handle_evaluate_javascript(webview_id, document, evaluation_id, script);
+             },
+             EmbedderToConstellationMessage::CreateMemoryReport(sender) => {
+                 self.mem_profiler_chan.send(ProfilerMsg::Report(sender));
+@@ -1577,6 +1578,7 @@
+     fn handle_evaluate_javascript(
+         &mut self,
+         webview_id: WebViewId,
++        document: Option<PipelineId>,
+         evaluation_id: JavaScriptEvaluationId,
+         script: String,
+     ) {
+@@ -1585,6 +1587,7 @@
+             .browsing_contexts
+             .get(&browsing_context_id)
+             .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
++            .filter(|pipeline| document.is_none_or(|document| pipeline.id == document))
+         else {
+             self.handle_finish_javascript_evaluation(
+                 evaluation_id,
+@@ -4148,11 +4151,23 @@
+             // cares about a navigation that follows it.
+             self.handle_allow_navigation_response(source_id, true);
+         } else {
+-            // Allow the embedder to handle the url itself
++            // For host actions, the target pipeline is not the caller.
++            let weber_source_pipeline = (load_data.url.scheme() == "weber")
++                .then_some(load_data.creator_pipeline_id)
++                .flatten()
++                .filter(|creator_id| {
++                    let servo_constellation_traits::LoadOrigin::Script(origin) = &load_data.load_origin else {
++                        return false;
++                    };
++                    self.pipelines.get(creator_id).is_some_and(|creator| {
++                        creator.webview_id == webview_id && origin.immutable() == &creator.url.origin()
++                    })
++                });
+             self.constellation_to_embedder_proxy.send(
+                 ConstellationToEmbedderMsg::AllowNavigationRequest(
+                     webview_id,
+                     source_id,
++                    weber_source_pipeline,
+                     load_data.url,
+                 ),
+             );
+@@ -5471,6 +5486,7 @@
+         self.constellation_to_embedder_proxy
+             .send(ConstellationToEmbedderMsg::HistoryChanged(
+                 webview_id,
++                browsing_context.pipeline_id,
+                 entries,
+                 current_index,
+             ));
+diff --git a/components/shared/constellation/lib.rs b/components/shared/constellation/lib.rs
+--- a/components/shared/constellation/lib.rs
++++ b/components/shared/constellation/lib.rs
+@@ -100,7 +100,7 @@
+     PaintMetric(PipelineId, PaintMetricEvent),
+     /// Evaluate a JavaScript string in the context of a `WebView`. When execution is complete or an
+     /// error is encountered, a correpsonding message will be sent to the embedding layer.
+-    EvaluateJavaScript(WebViewId, JavaScriptEvaluationId, String),
++    EvaluateJavaScript(WebViewId, Option<PipelineId>, JavaScriptEvaluationId, String),
+     /// Create a memory report and return it via the [`GenericCallback`]
+     CreateMemoryReport(GenericCallback<MemoryReportResult>),
+     /// Sends the generated image key to the image cache associated with this pipeline.
+diff --git a/components/servo/javascript_evaluator.rs b/components/servo/javascript_evaluator.rs
+--- a/components/servo/javascript_evaluator.rs
++++ b/components/servo/javascript_evaluator.rs
+@@ -4,7 +4,7 @@
+ 
+ use embedder_traits::{JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId};
+ use rustc_hash::FxHashMap;
+-use servo_base::id::WebViewId;
++use servo_base::id::{PipelineId, WebViewId};
+ use servo_constellation_traits::EmbedderToConstellationMessage;
+ 
+ use crate::proxies::ConstellationProxy;
+@@ -36,6 +36,7 @@
+     pub(crate) fn evaluate(
+         &mut self,
+         webview_id: WebViewId,
++        document: Option<PipelineId>,
+         script: String,
+         callback: Box<dyn FnOnce(Result<JSValue, JavaScriptEvaluationError>)>,
+     ) {
+@@ -43,6 +44,7 @@
+         self.constellation_proxy
+             .send(EmbedderToConstellationMessage::EvaluateJavaScript(
+                 webview_id,
++                document,
+                 evaluation_id,
+                 script,
+             ));
+diff --git a/components/servo/webview_delegate.rs b/components/servo/webview_delegate.rs
+--- a/components/servo/webview_delegate.rs
++++ b/components/servo/webview_delegate.rs
+@@ -32,11 +32,17 @@
+ pub struct NavigationRequest {
+     pub url: Url,
+     pub(crate) pipeline_id: PipelineId,
++    pub(crate) weber_source_pipeline: Option<PipelineId>,
+     pub(crate) constellation_proxy: ConstellationProxy,
+     pub(crate) response_sent: bool,
+ }
+ 
+ impl NavigationRequest {
++    /// The originating script pipeline, distinct from the navigation target.
++    pub fn weber_source_pipeline(&self) -> Option<PipelineId> {
++        self.weber_source_pipeline
++    }
++
+     /// Allow this navigation request to proceed.
+     pub fn allow(mut self) {
+         self.constellation_proxy
+@@ -953,6 +959,8 @@
+     /// The URL of the currently loaded page in this [`WebView`] has changed. The new
+     /// URL can accessed via [`WebView::url`].
+     fn notify_url_changed(&self, _webview: WebView, _url: Url) {}
++    /// A replacement top-level document has been committed.
++    fn notify_weber_document_changed(&self, _webview: WebView, _pipeline: PipelineId) {}
+     /// The page title of the currently loaded page in this [`WebView`] has changed. The new
+     /// title can accessed via [`WebView::page_title`].
+     fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {}
+diff --git a/components/servo/lib.rs b/components/servo/lib.rs
+--- a/components/servo/lib.rs
++++ b/components/servo/lib.rs
+@@ -90,7 +90,7 @@
+ // See <https://github.com/servo/servo/issues/40950>.
+ pub use resources;
+ pub use servo_base::generic_channel::GenericSender;
+-pub use servo_base::id::WebViewId;
++pub use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
+ pub use servo_config::opts::{DiagnosticsLogging, DiagnosticsLoggingOption, Opts, OutputOptions};
+ pub use servo_config::prefs::{PrefValue, Preferences, UserAgentPlatform};
+ pub use servo_config::{opts, pref, prefs};
+diff --git a/components/servo/webview.rs b/components/servo/webview.rs
+--- a/components/servo/webview.rs
++++ b/components/servo/webview.rs
+@@ -745,6 +745,22 @@
+     ) {
+         self.servo().javascript_evaluator_mut().evaluate(
+             self.id(),
++            None,
++            script.to_string(),
++            Box::new(callback),
++        );
++    }
++
++    /// Deliver a host event only to the top-level pipeline that requested it.
++    pub fn evaluate_javascript_for_weber_document<T: ToString>(
++        &self,
++        pipeline: servo_base::id::PipelineId,
++        script: T,
++        callback: impl FnOnce(Result<JSValue, JavaScriptEvaluationError>) + 'static,
++    ) {
++        self.servo().javascript_evaluator_mut().evaluate(
++            self.id(),
++            Some(pipeline),
+             script.to_string(),
+             Box::new(callback),
+         );
+@@ -777,7 +793,13 @@
+             .request_screenshot(self.id(), rect, Box::new(callback));
+     }
+ 
+-    pub(crate) fn set_history(self, new_back_forward_list: Vec<ServoUrl>, new_index: usize) {
++    pub(crate) fn set_history(
++        self,
++        pipeline: servo_base::id::PipelineId,
++        new_back_forward_list: Vec<ServoUrl>,
++        new_index: usize,
++    ) {
++        self.delegate().notify_weber_document_changed(self.clone(), pipeline);
+         {
+             let mut inner_mut = self.inner_mut();
+             inner_mut.back_forward_list_index = new_index;
+diff --git a/components/script/event_loop/script_thread.rs b/components/script/event_loop/script_thread.rs
+--- a/components/script/event_loop/script_thread.rs
++++ b/components/script/event_loop/script_thread.rs
+@@ -4623,7 +4623,8 @@
+         evaluation_id: JavaScriptEvaluationId,
+         script: String,
+     ) {
+-        let Some(window) = self.documents.borrow().find_window(pipeline_id) else {
++        let Some(window) = self.documents.borrow().find_window(pipeline_id)
++            .filter(|window| window.Document().is_fully_active()) else {
+             let _ = self.senders.pipeline_to_constellation_sender.send((
+                 webview_id,
+                 pipeline_id,
