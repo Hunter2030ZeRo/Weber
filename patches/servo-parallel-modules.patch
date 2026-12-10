@@ -86,7 +86,7 @@ new file mode 100644
 +static ASSETS: OnceLock<Assets> = OnceLock::new();
 +static PARSER: OnceLock<Mutex<Option<Parser>>> = OnceLock::new();
 +const STACK: usize = 2 * 1024 * 1024;
-+const MAX_WORKERS: usize = 8;
++const MAX_WORKERS: usize = 6;
 +
 +pub fn register_asset_reader(host: &'static str, list: &'static str, read: AssetReader) {
 +    let _ = ASSETS.set(Assets { host, list, read });
