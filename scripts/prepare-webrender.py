@@ -1,4 +1,4 @@
-"""Materialize the checksum-pinned WebRender release with the editor shader patch."""
+"""Materialize the checksum-pinned WebRender release with Weber's patches."""
 import argparse
 import hashlib
 import io
@@ -42,9 +42,10 @@ with tempfile.TemporaryDirectory(prefix=".webrender-", dir=destination.parent) a
     clean = Path(temp) / package
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as source:
         source.extractall(temp, filter="data")
-    patch = root / "patches/webrender-editor-shaders.patch"
-    subprocess.run(["git", "apply", "--check", str(patch)], cwd=clean, check=True)
-    subprocess.run(["git", "apply", str(patch)], cwd=clean, check=True)
+    for name in ("editor-shaders", "smaller-glyph-atlases"):
+        patch = root / "patches" / f"webrender-{name}.patch"
+        subprocess.run(["git", "apply", "--check", str(patch)], cwd=clean, check=True)
+        subprocess.run(["git", "apply", str(patch)], cwd=clean, check=True)
     if destination.exists():
         expected = {item.relative_to(clean): item for item in clean.rglob("*") if item.is_file()}
         actual = {item.relative_to(destination): item for item in destination.rglob("*")

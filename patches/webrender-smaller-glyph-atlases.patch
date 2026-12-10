@@ -1,0 +1,63 @@
+--- a/src/texture_cache.rs
++++ b/src/texture_cache.rs
+@@ -398,7 +398,12 @@
+         let color8_glyphs = AllocatorList::new(
+             config.color8_glyph_texture_size,
+             ShelfAllocatorOptions {
+-                num_columns: if config.color8_glyph_texture_size >= 1024 { 2 } else { 1 },
++                // The linear color cache determines the maximum accepted width.
++                num_columns: if config.color8_glyph_texture_size >= config.color8_linear_texture_size {
++                    2
++                } else {
++                    1
++                },
+                 alignment: size2(4, 8),
+                 .. ShelfAllocatorOptions::default()
+             },
+@@ -534,9 +539,10 @@
+     pub const DEFAULT: Self = TextureCacheConfig {
+         color8_linear_texture_size: 2048,
+         color8_nearest_texture_size: 512,
+-        color8_glyph_texture_size: 2048,
++        // Keep the first glyph pages small. AllocatorList adds pages as needed.
++        color8_glyph_texture_size: 1024,
+         alpha8_texture_size: 1024,
+-        alpha8_glyph_texture_size: 2048,
++        alpha8_glyph_texture_size: 1024,
+         alpha16_texture_size: 512,
+     };
+ }
+@@ -1672,6 +1678,33 @@
+     use crate::internal_types::FrameId;
+ 
+     #[test]
++    fn shared_glyph_pages_fit_maximum_glyphs_and_grow() {
++        use super::{SharedTextures, TextureCacheConfig, TextureFormatPair};
++        use crate::internal_types::CacheTextureId;
++        use api::ImageFormat;
++        use euclid::size2;
++
++        let mut shared = SharedTextures::new(
++            TextureFormatPair::from(ImageFormat::BGRA8),
++            &TextureCacheConfig::DEFAULT,
++        );
++        for (atlas, size) in [
++            (&mut shared.alpha8_glyphs, size2(512, 512)),
++            (&mut shared.color8_glyphs, size2(1024, 512)),
++        ] {
++            let mut page_count = 0;
++            for _ in 0..5 {
++                let (_, _, rect) = atlas.allocate(size, &mut |_, _| {
++                    page_count += 1;
++                    CacheTextureId(page_count)
++                });
++                assert!(rect.width() >= size.width && rect.height() >= size.height);
++            }
++            assert!(page_count > 1);
++        }
++    }
++
++    #[test]
+     fn check_allocation_size_balance() {
+         // Allocate some glyphs, observe the total allocation size, and free
+         // the glyphs again. Check that the total allocation size is back at the
