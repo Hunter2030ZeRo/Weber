@@ -195,11 +195,22 @@ then install dependencies and use the standard npm commands.
 ## Parallel module compilation
 
 Linux app manifests can set `parallelModuleList` to the URL path of a packaged
-text asset. List one JavaScript module asset URL path per line. The runtime
-checks the packaged origin and source bytes, then starts up to four compiler
-workers when a listed module is first imported. Servo still links and evaluates
-the modules in their document realm. The normal compiler handles other loads
-and reports compilation failures and warnings.
+text asset. List one JavaScript module asset URL path per line. On the first
+matching import Weber checks the packaged origin and source bytes, then sizes
+one batch from the distinct, valid UTF-8 JavaScript assets. The requested
+module goes first. Workers pull from the shared queue and exit when it empties.
+
+Weber leaves one available CPU for the host and never requests more workers
+than modules. Two workers require 4 KiB of source each. The required share
+doubles for each additional worker, and each module contributes at most one
+share because a single module cannot be split. For example, on a machine with
+16 available CPUs, 16 modules of 32 KiB each use six workers, while 16 modules
+of 256 KiB each use eight. With the 8 MiB batch limit, at most nine workers
+can qualify.
+
+The normal compiler handles batches that cannot support two workers or exceed
+64 modules or 8 MiB, along with unlisted loads, warnings and compilation
+failures. Servo links and evaluates modules in the document realm.
 
 `--build-info` advertises this support as `parallelModuleProtocol: 1`.
 `WEBER_PARALLEL_MODULES=0` selects normal compilation for diagnostics.

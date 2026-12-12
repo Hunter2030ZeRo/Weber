@@ -1,0 +1,164 @@
+diff --git a/components/script/weber_modules.rs b/components/script/weber_modules.rs
+index c36bc9d..855c94b 100644
+--- a/components/script/weber_modules.rs
++++ b/components/script/weber_modules.rs
+@@ -2,7 +2,9 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+-//! Parse opted-in packaged application modules independently on a few helper threads.
++//! Parse opted-in packaged application modules on a batch-sized set of helper threads.
++
++mod plan;
+ 
+ use std::collections::{HashMap, VecDeque};
+ use std::ffi::{CStr, CString};
+@@ -30,7 +32,6 @@ struct Assets {
+ static ASSETS: OnceLock<Assets> = OnceLock::new();
+ static PARSER: OnceLock<Mutex<Option<Parser>>> = OnceLock::new();
+ const STACK: usize = 2 * 1024 * 1024;
+-const MAX_WORKERS: usize = 6;
+ 
+ pub fn register_asset_reader(host: &'static str, list: &'static str, read: AssetReader) {
+     let _ = ASSETS.set(Assets { host, list, read });
+@@ -73,37 +74,16 @@ impl Parser {
+         first: &str,
+         introduction_type: Option<&'static CStr>,
+     ) -> Option<Self> {
+-        let workers = thread::available_parallelism()
+-            .ok()?
+-            .get()
+-            .saturating_sub(1)
+-            .min(MAX_WORKERS);
+-        if workers < 2 {
+-            return None;
+-        }
+-
+-        let mut pending = HashMap::new();
+-        let mut jobs = VecDeque::new();
+-        let manifest = assets.list;
+-        let mut bytes = 0;
+-        let ordered = manifest
+-            .lines()
+-            .find(|path| *path == first)
+-            .into_iter()
+-            .chain(manifest.lines().filter(|path| *path != first));
+-        for path in ordered {
+-            if pending.contains_key(path) {
+-                continue;
+-            }
+-            let Some(source) =
+-                (assets.read)(path).and_then(|bytes| std::str::from_utf8(bytes).ok())
+-            else {
+-                continue;
+-            };
+-            bytes += source.len();
+-            if bytes > 8 * 1024 * 1024 || jobs.len() == 64 {
+-                return None;
+-            }
++        // Decide before allocating frontend contexts and channels for the whole batch.
++        let plan = plan::build(
++            assets.list,
++            first,
++            assets.read,
++            thread::available_parallelism().ok()?.get(),
++        )?;
++        let mut pending = HashMap::with_capacity(plan.modules.len());
++        let mut jobs = VecDeque::with_capacity(plan.modules.len());
++        for (path, source) in plan.modules {
+             let Ok(uri) = CString::new(format!("weber-app://{}{path}", assets.host)) else {
+                 continue;
+             };
+@@ -131,6 +111,11 @@ impl Parser {
+             pending.insert(path, prepared);
+         }
+ 
++        // Context or option allocation may have rejected some planned jobs.
++        let workers = plan.workers.min(jobs.len());
++        if workers < 2 || !pending.contains_key(first) {
++            return None;
++        }
+         let queue = Arc::new(Mutex::new(jobs));
+         let workers: Vec<_> = (0..workers)
+             .filter_map(|worker| {
+@@ -151,6 +136,11 @@ impl Parser {
+         if workers.is_empty() {
+             return None;
+         }
++        log::debug!(
++            "Parsing {} packaged modules with {} workers",
++            pending.len(),
++            workers.len()
++        );
+         Some(Self {
+             introduction_type,
+             pending,
+diff --git a/components/script/weber_modules/plan.rs b/components/script/weber_modules/plan.rs
+new file mode 100644
+index 0000000..409e9b8
+--- /dev/null
++++ b/components/script/weber_modules/plan.rs
+@@ -0,0 +1,63 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use std::collections::HashSet;
++
++const MAX_MODULES: usize = 64;
++const MAX_BYTES: usize = 8 * 1024 * 1024;
++const MIN_BYTES_PER_WORKER: usize = 4 * 1024;
++
++pub(super) struct Plan<'a> {
++    pub(super) modules: Vec<(&'a str, &'a str)>,
++    pub(super) workers: usize,
++}
++
++pub(super) fn build<'a>(
++    list: &'a str,
++    first: &str,
++    read: impl Fn(&str) -> Option<&'a [u8]>,
++    parallelism: usize,
++) -> Option<Plan<'a>> {
++    let limit = parallelism.saturating_sub(1);
++    if limit < 2 {
++        return None;
++    }
++
++    let mut modules = Vec::new();
++    let mut seen = HashSet::new();
++    let mut bytes = 0;
++    for path in list.lines() {
++        if seen.contains(path) || path.contains('\0') {
++            continue;
++        }
++        let Some(source) = read(path).and_then(|b| std::str::from_utf8(b).ok()) else {
++            continue;
++        };
++        bytes += source.len();
++        if bytes > MAX_BYTES || modules.len() == MAX_MODULES {
++            return None;
++        }
++        seen.insert(path);
++        modules.push((path, source));
++    }
++
++    // The importing thread waits for this module. Preserve manifest order for the rest.
++    let index = modules.iter().position(|&(path, _)| path == first)?;
++    modules[..=index].rotate_right(1);
++
++    // Each module is indivisible. Credit it with at most one worker's share,
++    // so a single large file cannot justify spawning a pool for tiny siblings.
++    // Require twice as much work per worker at each step as contention grows.
++    let mut share = MIN_BYTES_PER_WORKER;
++    let mut workers = 0;
++    for count in 2..=limit.min(modules.len()) {
++        let work: usize = modules.iter().map(|(_, src)| src.len().min(share)).sum();
++        if work < count * share {
++            break;
++        }
++        workers = count;
++        share *= 2;
++    }
++    (workers >= 2).then_some(Plan { modules, workers })
++}
