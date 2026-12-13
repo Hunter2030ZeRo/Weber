@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="$lang" data-page="$slug">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title · Weber Docs</title>
+<meta name="description" content="$lead">
+<link rel="alternate" hreflang="$other" href="../$other/$slug.html">
+<script>try { if (localStorage.getItem('weber-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch {}</script>
+<link rel="stylesheet" href="../site.css">
+<script defer src="search.js"></script>
+<script defer src="../site.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">$skip</a>
+<header><div class="bar">
+<button id="menu" aria-label="$menu" aria-expanded="false" aria-controls="nav">$bars</button>
+<a class="brand" href="index.html"><strong>Weber</strong> Docs</a>
+<nav class="tabs" aria-label="$menu">$tabs</nav>
+<div class="tools">
+<button id="find" aria-label="$search" aria-haspopup="dialog">$glass<span>$search</span><kbd>Ctrl K</kbd></button>
+<details id="language"><summary aria-label="$language">$globe<span>$langname</span>$down</summary>
+<div><a href="../ko/$slug.html" lang="ko">한국어</a><a href="../en/$slug.html" lang="en">English</a></div></details>
+<button id="theme" aria-label="$theme" title="$theme">$moon$sun</button>
+<a class="github" href="$repo" aria-label="GitHub">$github</a>
+</div>
+</div></header>
+<div class="shell">
+<div id="veil" hidden></div>
+<nav id="nav" aria-label="$menu">$sidebar</nav>
+<main id="content" tabindex="-1">
+<div class="crumb">$group <span>/</span> <b>$short</b></div>
+<details class="compact-toc"><summary>$onpage $down</summary>$outline
+<a class="source" href="$repo/blob/$revision/$source">$github $view $external</a></details>
+<article>$article</article>
+<nav class="pagination" aria-label="$more">$neighbors</nav>
+<footer>Weber SDK $version · <a href="$repo/tree/$revision">$shortrev</a></footer>
+</main>
+<aside><div class="outline"><strong>$onpage</strong>
+<nav aria-label="$onpage">$outline</nav>
+<a class="source" href="$repo/blob/$revision/$source">$github $view $external</a>
+</div></aside>
+</div>
+<dialog id="search" aria-label="$search">
+<div class="query">$glass<input type="search" autocomplete="off" spellcheck="false" aria-label="$search" placeholder="$placeholder"><button aria-label="$close">Esc</button></div>
+<div class="hits"></div>
+</dialog>
+<div id="status" role="status"></div>
+</body></html>

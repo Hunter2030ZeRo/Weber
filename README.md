@@ -16,7 +16,8 @@
 <p align="center">
   <a href="#get-started">Get started</a> ·
   <a href="examples">Examples</a> ·
-  <a href="#documentation">Documentation</a> ·
+  <a href="https://hunter2030zero.github.io/Weber/en/">Documentation</a> ·
+  <a href="https://hunter2030zero.github.io/Weber/ko/">한국어 문서</a> ·
   <a href="docs/beta-plan.md">Roadmap</a> ·
   <a href="LICENSE">License</a>
 </p>
@@ -280,6 +281,10 @@ targets idle activity, small-DOM scheduling and window lifetime; no blanket
 memory or startup advantage over Electron or native GUI frameworks is claimed.
 
 ## Documentation
+
+**[한국어 개발자 문서](docs/guide/ko/index.md) · [English developer guide](docs/guide/en/index.md)**
+
+Start with a working app, browse the [SDK reference](docs/guide/en/api.md), or follow a request through the [runtime](docs/guide/en/architecture.md). The [documentation site](docs/guide/README.md) supports offline search and section-by-section language switching.
 
 | Topic | Guide |
 | --- | --- |

@@ -4,11 +4,18 @@ The SDK is an npm development dependency. Vite compiles the HTML/CSS/JS UI;
 the separate native runtime embeds Servo and SpiderMonkey. Node/npm are build
 tools, not prerequisites for the packaged JIT application.
 
-This version is not published to npm. Install the local SDK tarball and, on
-Linux x64, the local `@hunter2030zero/weber-runtime-linux-x64` tarball. No install scripts or
-runtime downloads are used. `WEBER_SDK_SPEC=file:/absolute/path/to/sdk.tgz`
-must select that tarball when creating a project with `weber init PROJECT workbench`.
-Generated TypeScript paths resolve from that project's `node_modules`.
+[한국어 API 레퍼런스](https://hunter2030zero.github.io/Weber/ko/api.html) · [English API reference](https://hunter2030zero.github.io/Weber/en/api.html)
+· [CLI](https://hunter2030zero.github.io/Weber/en/cli.html) · [Configuration](https://hunter2030zero.github.io/Weber/en/config.html)
+
+From the repository root, run `node sdk/cli.mjs init ../hello-weber dom`.
+Generated projects refer to the SDK as `@weber/sdk`, using the local checkout
+or an npm alias for `@hunter2030zero/weber-sdk`. To test a local SDK archive,
+set `WEBER_SDK_SPEC=file:/absolute/path/to/sdk.tgz` before creating the project.
+Install dependencies in the new project before running `npm run dev`.
+
+For JIT apps, the CLI checks for a local host first. If needed, it can install
+and cache the matching runtime from a registry that carries it. For offline
+use, prepare the runtime first. See [runtime selection](../docs/guide/en/distribution.md).
 
 ## UI libraries
 
@@ -83,10 +90,10 @@ name. Bundles also include the generic `weber` executable for explicit
 verifies the runtime and application hashes.
 `WEBER_HOST` explicitly overrides the installed runtime with a prepared bundle.
 
-Runtime packages currently support Linux x64 with a compatible glibc loader,
-Wayland compositor, system GPU/EGL drivers and fonts. Windows and macOS
-packaging are not implemented. This local distribution is a developer alpha, not a beta release;
-clean-machine compatibility and a complete third-party license audit remain.
+The primary runtime target is Linux x64 with a compatible glibc loader,
+Wayland compositor, system GPU/EGL drivers and fonts. Windows x64 and macOS
+packaging are experimental and still need native desktop validation.
+Clean-machine compatibility and a complete third-party license audit remain.
 
 Static Hermes AOT is experimental and requires the Weber source checkout and
 its native toolchain. It still uses Servo's SpiderMonkey DOM adapter; a
