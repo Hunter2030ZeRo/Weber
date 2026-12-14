@@ -1,0 +1,168 @@
+--- a/components/script/event_loop/script_thread.rs
++++ b/components/script/event_loop/script_thread.rs
+@@ -55,10 +55,10 @@
+ use hyper_serde::Serde;
+ use js::context::{JSContext, NoGC};
+ use js::glue::GetWindowProxyClass;
+-use js::jsapi::{GCReason, JSContext as UnsafeJSContext};
++use js::jsapi::{GCReason, JSContext as UnsafeJSContext, JSGCParamKey};
+ use js::jsval::UndefinedValue;
+ use js::rust::ParentRuntime;
+-use js::rust::wrappers2::{JS_AddInterruptCallback, JS_GC, SetWindowProxyClass};
++use js::rust::wrappers2::{JS_AddInterruptCallback, JS_GC, JS_GetGCParameter, SetWindowProxyClass};
+ use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
+ use media::WindowGLContext;
+ use metrics::MAX_TASK_NS;
+@@ -335,6 +335,9 @@
+     /// in the [`ScriptThread`] event loop.
+     #[no_trace]
+     timer_scheduler: RefCell<TimerScheduler>,
++    interactive: bool,
++    #[no_trace]
++    input_gc: Option<InputGc>,
+
+     /// A proxy to the `SystemFontService` to use for accessing system font lists.
+     #[no_trace]
+@@ -538,6 +541,85 @@
+     }
+ }
+
++/// Optional desktop policy. Timers only wake the event loop; no JS values,
++/// windows or context pointers are retained across turns.
++#[derive(Default)]
++struct InputGc {
++    events: Cell<u32>,
++    last_input: Cell<Option<Instant>>,
++    wake_at: Cell<Option<Instant>>,
++    major: Cell<u32>,
++    minor: Cell<u32>,
++}
++
++impl InputGc {
++    const QUIET: Duration = Duration::from_millis(215);
++
++    fn arm(&self, thread: &ScriptThread, now: Instant, delay: Duration) {
++        self.wake_at.set(Some(now + delay));
++        thread.schedule_timer(TimerEventRequest {
++            callback: Box::new(|| {}),
++            duration: delay,
++        });
++    }
++
++    // Count sustained key/wheel traffic, but postpone on any input, including IME.
++    fn note(&self, thread: &ScriptThread, cx: &JSContext, event: &embedder_traits::InputEvent) {
++        use embedder_traits::InputEvent;
++        let now = Instant::now();
++        if self.last_input.replace(Some(now)).is_none_or(|t| now - t > Self::QUIET) {
++            self.events.set(0);
++        }
++        if !matches!(event, InputEvent::Wheel(_) | InputEvent::Keyboard(_)) {
++            return;
++        }
++        self.events.set(self.events.get().saturating_add(1));
++        if self.events.get() < 32 || self.wake_at.get().is_some() {
++            return;
++        }
++        // SAFETY: the script thread owns this live context. Reading the
++        // collection counter cannot invoke JS or retain the context.
++        self.major.set(unsafe {
++            JS_GetGCParameter(cx, JSGCParamKey::JSGC_MAJOR_GC_NUMBER)
++        });
++        self.arm(thread, now, Self::QUIET);
++    }
++
++    fn after_turn(&self, thread: &ScriptThread, cx: &mut JSContext) {
++        let Some(deadline) = self.wake_at.get() else { return };
++        let now = Instant::now();
++        if now < deadline {
++            return;
++        }
++        self.wake_at.set(None);
++        if let Some(last) = self.last_input.get() {
++            let elapsed = now - last;
++            if elapsed < Self::QUIET {
++                self.arm(thread, now, Self::QUIET - elapsed);
++                return;
++            }
++        }
++        self.events.set(0);
++        // SAFETY: on the owning script thread between complete event-loop
++        // turns, after microtasks and rendering. Same full, non-incremental
++        // collection as TriggerGarbageCollection, with no borrowed DOM state.
++        unsafe {
++            let minor = JS_GetGCParameter(cx, JSGCParamKey::JSGC_MINOR_GC_NUMBER);
++            let major = JS_GetGCParameter(cx, JSGCParamKey::JSGC_MAJOR_GC_NUMBER);
++            if major != self.major.get() {
++                self.minor.set(minor);
++                return;
++            }
++            // Avoid collecting after light input or while a render is pending.
++            if minor.wrapping_sub(self.minor.get()) >= 8 &&
++                !thread.needs_rendering_update.load(Ordering::Relaxed) {
++                self.minor.set(minor);
++                JS_GC(cx, GCReason::API);
++            }
++        }
++    }
++}
++
+ #[servo_tracing::instrument_all(skip_all)]
+ impl ScriptThread {
+     /// Convert the provided [`WebViewState`] into a version shared with all
+@@ -963,6 +1045,7 @@
+         (
+             Rc::new_cyclic(|weak_script_thread| {
+                 runtime.set_script_thread(weak_script_thread.clone());
++                let interactive = std::env::var("WEBER_INTERACTIVE").as_deref() == Ok("1");
+                 Self {
+                     webview_states: Default::default(),
+                     documents: DomRefCell::new(DocumentCollection::default()),
+@@ -979,6 +1062,10 @@
+                     background_hang_monitor,
+                     closing,
+                     timer_scheduler: Default::default(),
++                    interactive,
++                    input_gc: (interactive &&
++                        std::env::var("WEBER_COMPACT_HEAP").as_deref() == Ok("1"))
++                        .then(InputGc::default),
+                     js_runtime: Rc::new(runtime),
+                     mutation_observers: Default::default(),
+                     system_font_service: Arc::new(state.system_font_service.to_proxy()),
+@@ -1042,7 +1129,9 @@
+     pub(crate) fn start(&self, cx: &mut JSContext) {
+         debug!("Starting script thread.");
+         while self.handle_messages(cx).is_continue() {
+-            // Go on...
++            if let Some(input_gc) = &self.input_gc {
++                input_gc.after_turn(self, cx);
++            }
+             debug!("Running script thread.");
+         }
+         debug!("Stopped script thread.");
+@@ -1943,6 +2032,9 @@
+                 self.handle_media_session_action(cx, pipeline_id, action)
+             },
+             ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
++                if let Some(input_gc) = &self.input_gc {
++                    input_gc.note(self, cx, &event.event.event);
++                }
+                 self.handle_input_event(webview_id, id, event)
+             },
+             #[cfg(feature = "webgpu")]
+@@ -3953,6 +4045,16 @@
+                 ));
+             return;
+         };
++        // Drain the batch as usual, but do not wait for Servo's fallback
++        // animation timer before delivering foreground keyboard/IME events.
++        use embedder_traits::InputEvent;
++        if self.interactive &&
++            matches!(event.event.event, InputEvent::Keyboard(_) | InputEvent::Ime(_)) &&
++            document.is_fully_active() &&
++            !document.window().throttled()
++        {
++            self.needs_rendering_update.store(true, Ordering::Relaxed);
++        }
+         document.event_handler().note_pending_input_event(event);
+     }
+

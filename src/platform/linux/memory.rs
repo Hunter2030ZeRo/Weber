@@ -1,5 +1,38 @@
-//! Return unused glibc pages after window/worker teardown, away from the UI thread.
-//! This does not collect JS, discard live DOM state or disable graphics caches.
+//! Compact desktop allocator tuning and background return of free pages.
+
+/// Called once at process startup, before starting Servo, any helper threads,
+/// or a custom backend. Do not change allocator settings for child processes.
+#[cfg(target_env = "gnu")]
+#[expect(
+    unsafe_code,
+    reason = "glibc mallopt accepts integer options before threaded initialization"
+)]
+pub(crate) fn configure_heap() {
+    if std::env::var("WEBER_COMPACT_HEAP").as_deref() != Ok("1")
+        || std::env::var("WEBER_INTERACTIVE").as_deref() != Ok("1")
+        || std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_some()
+        || std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_some()
+        || std::env::var("GLIBC_TUNABLES").is_ok_and(|s| s.contains("glibc.malloc."))
+    {
+        return;
+    }
+    // Avoid a separate arena per short-lived worker on high-core-count
+    // desktops. Honor explicit allocator configuration.
+    // SAFETY: before worker startup, positive number of glibc arenas.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none()
+        && std::env::var_os("MALLOC_ARENA_TEST").is_none()
+        && unsafe { libc::mallopt(libc::M_ARENA_MAX, 4) } == 0
+    {
+        eprintln!("Weber: allocator rejected the desktop arena limit");
+    }
+    // Avoid raising the dynamic trim/mmap thresholds after transient large
+    // allocations. Large buffers can then be unmapped as soon as they die.
+    // SAFETY: single-threaded startup, valid glibc option and nonnegative size.
+    if unsafe { libc::mallopt(libc::M_TRIM_THRESHOLD, 128 * 1024) } == 0 {
+        eprintln!("Weber: allocator rejected compact heap settings");
+    }
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod platform {
     use std::{

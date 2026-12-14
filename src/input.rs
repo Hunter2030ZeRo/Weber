@@ -14,9 +14,16 @@ pub struct Input {
     point: servo::DevicePoint,
     modifiers: ModifiersState,
     composition: Composition,
+    interactive: bool,
 }
 
 impl Input {
+    pub fn new() -> Self {
+        Self {
+            interactive: std::env::var("WEBER_INTERACTIVE").as_deref() == Ok("1"),
+            ..Self::default()
+        }
+    }
     /// winit emits clear + commit in one Wayland done batch. Only a clear left
     /// without a commit cancels composition; it needs no recurring timer.
     pub fn finish_ime_batch(&mut self, view: &WebView) -> bool {
@@ -63,7 +70,12 @@ impl Input {
             WindowEvent::MouseWheel { delta, .. } => {
                 let (x, y, refresh) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
-                        (f64::from(x) * 76.0, f64::from(y) * 76.0, None)
+                        let rate = if self.interactive {
+                            display_refresh().and_then(NonZeroU32::new)
+                        } else {
+                            None
+                        };
+                        (f64::from(x) * 76.0, f64::from(y) * 76.0, rate)
                     }
                     MouseScrollDelta::PixelDelta(p) => {
                         (p.x, p.y, display_refresh().and_then(NonZeroU32::new))

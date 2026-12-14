@@ -27,6 +27,8 @@ use url::Url;
 use winit::event_loop::ControlFlow;
 
 fn main() -> Result<()> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    platform::memory::configure_heap();
     let started = std::time::Instant::now();
     if std::env::args().nth(1).as_deref() == Some("--build-info") {
         let mut info: serde_json::Value = serde_json::from_str(env!("WEBER_BUILD_INFO"))?;

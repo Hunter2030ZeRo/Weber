@@ -33,6 +33,41 @@ mode unchanged. Earlier collection can add pauses. Compare against
 `WEBER_COMPACT_HEAP=0` under your workload. The measurements below predate
 these application hints.
 
+## Interactive desktop applications
+
+Set `WEBER_INTERACTIVE=1` when launching the renderer to let foreground
+keyboard and IME events request a render in the current script turn. This
+keeps the normal event queue, ordered dispatch and coalescing. The line-wheel
+path also supplies the display refresh rate when available. Unknown rates
+use the usual fallback. Pixel-wheel handling is unchanged.
+
+With **both** `WEBER_INTERACTIVE=1` and `WEBER_COMPACT_HEAP=1`, Weber also
+uses the following policy.
+
+* The malloc scheduling base becomes 20 MiB to leave more headroom for an
+  input burst. Growth stays at 120% even during frequent collections.
+  The zone floor stays at 12 MiB. Automatic collections can still interrupt
+  long uninterrupted work.
+* After 32 wheel or keyboard events (including releases) in a burst,
+  the script thread arms one wakeup. Any input postpones the collection
+  until 215 ms of input quiet. The wakeup never runs JS itself. Between
+  turns, the thread skips collection if an automatic major GC intervened
+  after arming or a render is pending. It requires at least eight minor
+  collections accumulated since startup or the last recorded checkpoint
+  (a forced collection or observation of an intervening major GC).
+* This is a full, synchronous GC. It can still delay input arriving after
+  it starts. The idle heuristic can increase total GC work. It does not
+  switch on incremental GC, change tracing or retain document pointers.
+* On glibc Linux, the renderer sets a fixed 128 KiB trim threshold early
+  in startup to prevent transient large buffers from raising allocator
+  thresholds. It also limits glibc to four arenas to reduce per-thread
+  fragmentation. This does not change the number of workers. The settings
+  are local to the renderer. Explicit trim/mmap thresholds and glibc malloc
+  tunables disable this tuning. Explicit arena settings override the cap.
+
+Leave `WEBER_INTERACTIVE` unset or set it to `0` to disable these changes.
+Neither hint enforces a memory ceiling or exposes an API to page scripts.
+
 ## Controlled attribution before changing the runtime
 
 The old runtime's allocator reporter showed reserved space rising while its

@@ -655,7 +655,7 @@ impl Running {
             prepared_editor_shaders: Cell::new(false),
             _window_parent: parent,
             window,
-            input: Input::default(),
+            input: Input::new(),
             telemetry,
         })
     }
