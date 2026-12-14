@@ -476,8 +476,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, u32> for State {
                     state.focus_generation += 1;
                     state.focus_ready = false;
                 }
+                // A fresh KWin seat can send modifiers(0, ...) immediately
+                // after enter. Keep the focus serial so a mouse-only copy
+                // doesn't have to wait for the first key press.
                 wl_keyboard::Event::Key { serial, .. }
-                | wl_keyboard::Event::Modifiers { serial, .. } => seat.serial = serial,
+                | wl_keyboard::Event::Modifiers { serial, .. }
+                    if seat.focused && serial != 0 =>
+                {
+                    seat.serial = serial;
+                }
                 _ => {}
             }
         }
