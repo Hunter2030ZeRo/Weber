@@ -1,15 +1,11 @@
 --- a/components/script/event_loop/script_thread.rs
 +++ b/components/script/event_loop/script_thread.rs
-@@ -55,10 +55,10 @@
- use hyper_serde::Serde;
- use js::context::{JSContext, NoGC};
- use js::glue::GetWindowProxyClass;
--use js::jsapi::{GCReason, JSContext as UnsafeJSContext};
-+use js::jsapi::{GCReason, JSContext as UnsafeJSContext, JSGCParamKey};
+@@ -58,7 +58,7 @@
+ use js::jsapi::{GCReason, JSContext as UnsafeJSContext};
  use js::jsval::UndefinedValue;
  use js::rust::ParentRuntime;
 -use js::rust::wrappers2::{JS_AddInterruptCallback, JS_GC, SetWindowProxyClass};
-+use js::rust::wrappers2::{JS_AddInterruptCallback, JS_GC, JS_GetGCParameter, SetWindowProxyClass};
++use js::rust::wrappers2::{JS_AddInterruptCallback, JS_GC, JS_MaybeGC, SetWindowProxyClass};
  use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
  use media::WindowGLContext;
  use metrics::MAX_TASK_NS;
@@ -23,7 +19,7 @@
 
      /// A proxy to the `SystemFontService` to use for accessing system font lists.
      #[no_trace]
-@@ -538,6 +541,85 @@
+@@ -538,6 +541,68 @@
      }
  }
 
@@ -34,8 +30,6 @@
 +    events: Cell<u32>,
 +    last_input: Cell<Option<Instant>>,
 +    wake_at: Cell<Option<Instant>>,
-+    major: Cell<u32>,
-+    minor: Cell<u32>,
 +}
 +
 +impl InputGc {
@@ -50,7 +44,7 @@
 +    }
 +
 +    // Count sustained key/wheel traffic, but postpone on any input, including IME.
-+    fn note(&self, thread: &ScriptThread, cx: &JSContext, event: &embedder_traits::InputEvent) {
++    fn note(&self, thread: &ScriptThread, event: &embedder_traits::InputEvent) {
 +        use embedder_traits::InputEvent;
 +        let now = Instant::now();
 +        if self.last_input.replace(Some(now)).is_none_or(|t| now - t > Self::QUIET) {
@@ -63,11 +57,6 @@
 +        if self.events.get() < 32 || self.wake_at.get().is_some() {
 +            return;
 +        }
-+        // SAFETY: the script thread owns this live context. Reading the
-+        // collection counter cannot invoke JS or retain the context.
-+        self.major.set(unsafe {
-+            JS_GetGCParameter(cx, JSGCParamKey::JSGC_MAJOR_GC_NUMBER)
-+        });
 +        self.arm(thread, now, Self::QUIET);
 +    }
 +
@@ -86,22 +75,12 @@
 +            }
 +        }
 +        self.events.set(0);
-+        // SAFETY: on the owning script thread between complete event-loop
-+        // turns, after microtasks and rendering. Same full, non-incremental
-+        // collection as TriggerGarbageCollection, with no borrowed DOM state.
-+        unsafe {
-+            let minor = JS_GetGCParameter(cx, JSGCParamKey::JSGC_MINOR_GC_NUMBER);
-+            let major = JS_GetGCParameter(cx, JSGCParamKey::JSGC_MAJOR_GC_NUMBER);
-+            if major != self.major.get() {
-+                self.minor.set(minor);
-+                return;
-+            }
-+            // Avoid collecting after light input or while a render is pending.
-+            if minor.wrapping_sub(self.minor.get()) >= 8 &&
-+                !thread.needs_rendering_update.load(Ordering::Relaxed) {
-+                self.minor.set(minor);
-+                JS_GC(cx, GCReason::API);
-+            }
++        // Nursery turnover alone is a poor predictor of a full heap.
++        // Let SpiderMonkey check pending requests and its own thresholds.
++        if !thread.needs_rendering_update.load(Ordering::Relaxed) {
++            // SAFETY: on the owning script thread between complete event-loop
++            // turns, after microtasks and rendering, with no borrowed DOM state.
++            unsafe { JS_MaybeGC(cx) };
 +        }
 +    }
 +}
@@ -109,7 +88,7 @@
  #[servo_tracing::instrument_all(skip_all)]
  impl ScriptThread {
      /// Convert the provided [`WebViewState`] into a version shared with all
-@@ -963,6 +1045,7 @@
+@@ -963,6 +1028,7 @@
          (
              Rc::new_cyclic(|weak_script_thread| {
                  runtime.set_script_thread(weak_script_thread.clone());
@@ -117,7 +96,7 @@
                  Self {
                      webview_states: Default::default(),
                      documents: DomRefCell::new(DocumentCollection::default()),
-@@ -979,6 +1062,10 @@
+@@ -979,6 +1045,10 @@
                      background_hang_monitor,
                      closing,
                      timer_scheduler: Default::default(),
@@ -128,7 +107,7 @@
                      js_runtime: Rc::new(runtime),
                      mutation_observers: Default::default(),
                      system_font_service: Arc::new(state.system_font_service.to_proxy()),
-@@ -1042,7 +1129,9 @@
+@@ -1042,7 +1112,9 @@
      pub(crate) fn start(&self, cx: &mut JSContext) {
          debug!("Starting script thread.");
          while self.handle_messages(cx).is_continue() {
@@ -139,17 +118,17 @@
              debug!("Running script thread.");
          }
          debug!("Stopped script thread.");
-@@ -1943,6 +2032,9 @@
+@@ -1943,6 +2015,9 @@
                  self.handle_media_session_action(cx, pipeline_id, action)
              },
              ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
 +                if let Some(input_gc) = &self.input_gc {
-+                    input_gc.note(self, cx, &event.event.event);
++                    input_gc.note(self, &event.event.event);
 +                }
                  self.handle_input_event(webview_id, id, event)
              },
              #[cfg(feature = "webgpu")]
-@@ -3953,6 +4045,16 @@
+@@ -3953,6 +4028,16 @@
                  ));
              return;
          };

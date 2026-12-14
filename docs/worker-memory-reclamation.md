@@ -49,15 +49,16 @@ uses the following policy.
   The zone floor stays at 12 MiB. Automatic collections can still interrupt
   long uninterrupted work.
 * After 32 wheel or keyboard events (including releases) in a burst,
-  the script thread arms one wakeup. Any input postpones the collection
+  the script thread arms one wakeup. Any input postpones the check
   until 215 ms of input quiet. The wakeup never runs JS itself. Between
-  turns, the thread skips collection if an automatic major GC intervened
-  after arming or a render is pending. It requires at least eight minor
-  collections accumulated since startup or the last recorded checkpoint
-  (a forced collection or observation of an intervening major GC).
-* This is a full, synchronous GC. It can still delay input arriving after
-  it starts. The idle heuristic can increase total GC work. It does not
-  switch on incremental GC, change tracing or retain document pointers.
+  turns, if no render is pending, the thread calls `JS_MaybeGC`.
+  SpiderMonkey examines pending requests and per-zone GC and malloc heap
+  pressure. The number of nursery collections no longer forces a full GC.
+* An actual major collection is still synchronous and can delay arriving
+  input. Keep incremental GC off. The [pinned Servo preferences](https://github.com/servo/servo/blob/4e136d8ef31b7c4748fbfac606ca463f3efd7537/components/config/prefs.rs#L291-L296)
+  warn that the pre-write barriers needed to preserve live references
+  during incremental marking are incomplete. Reducing the slice budget
+  does not supply those barriers. The timer retains no document pointers.
 * On glibc Linux, the renderer sets a fixed 128 KiB trim threshold early
   in startup to prevent transient large buffers from raising allocator
   thresholds. It also limits glibc to four arenas to reduce per-thread
