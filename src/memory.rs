@@ -1,3 +1,45 @@
+/// Give applications with frequent DOM replacements less room for dead nodes
+/// between collections. These are scheduling hints, not a heap size limit.
+pub(crate) fn heap_preferences(compact: bool) -> servo::Preferences {
+    let defaults = servo::Preferences::default();
+    if !compact {
+        return defaults;
+    }
+    servo::Preferences {
+        js_mem_gc_malloc_threshold_base_mb: 16,
+        js_mem_gc_low_frequency_heap_growth: 120,
+        js_mem_gc_high_frequency_heap_growth_min: 120,
+        js_mem_gc_high_frequency_heap_growth_max: 150,
+        ..defaults
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn compact_growth_does_not_set_a_heap_limit_or_change_gc_mode() {
+        let original = servo::Preferences::default();
+        let normal = super::heap_preferences(false);
+        let compact = super::heap_preferences(true);
+        assert_eq!(
+            normal.js_mem_gc_low_frequency_heap_growth,
+            original.js_mem_gc_low_frequency_heap_growth
+        );
+        assert!(
+            compact.js_mem_gc_malloc_threshold_base_mb < normal.js_mem_gc_malloc_threshold_base_mb
+        );
+        assert_eq!(compact.js_mem_max, normal.js_mem_max);
+        assert_eq!(
+            compact.js_mem_gc_incremental_enabled,
+            normal.js_mem_gc_incremental_enabled
+        );
+        assert_eq!(
+            compact.js_mem_gc_compacting_enabled,
+            normal.js_mem_gc_compacting_enabled
+        );
+    }
+}
+
 /// Opt-in diagnostics through Servo's existing asynchronous memory-report API.
 /// No periodic timer, GC request or public JavaScript capability is installed.
 pub struct Profiler {

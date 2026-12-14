@@ -92,7 +92,7 @@ struct CloseWatch {
 pub struct Control {
     pub wake: Option<winit::event_loop::EventLoopProxy<crate::host::Wake>>,
     pub memory_profile_label: Option<String>,
-    pub worker_reclaim_pending: bool,
+    pub reclaim_pending: bool,
     pub commands: VecDeque<Command>,
     pub windows: BTreeMap<u64, Value>,
     pub window_parents: BTreeMap<u64, String>,
@@ -316,6 +316,17 @@ fn exchange_request(
                 .ok_or_else(|| anyhow!("Window id must be a positive integer"))?,
         };
         match request["op"].as_str() {
+            Some("memory.release") => {
+                // A hint after disposing a large workspace. Share the bounded
+                // worker/window queue and never wait for the native allocator.
+                ensure!(
+                    id == source,
+                    "Memory hint must come from the calling window"
+                );
+                control.reclaim_pending = true;
+                control.wake();
+                Ok(Value::Null)
+            }
             Some("system.info") => {
                 Ok(json!({"completed":control.system_completed,"info":control.system}))
             }
@@ -647,6 +658,25 @@ fn exchange_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_hints_coalesce_and_require_a_live_caller() {
+        let control = shared();
+        let hint = json!({"op": "memory.release"});
+        assert_eq!(
+            call(&control, json!({"op":"memory.release","id":2}))["ok"],
+            false
+        );
+        assert!(!control.borrow().reclaim_pending);
+        for _ in 0..3 {
+            assert_eq!(call(&control, hint.clone())["ok"], true);
+        }
+        assert!(control.borrow().commands.is_empty());
+        assert!(std::mem::take(&mut control.borrow_mut().reclaim_pending));
+        control.borrow_mut().windows.clear();
+        assert_eq!(call(&control, hint)["ok"], false);
+        assert!(!control.borrow().reclaim_pending);
+    }
 
     #[test]
     fn alpha_controls_require_native_pointer_and_validate_creation_options() {

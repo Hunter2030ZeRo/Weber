@@ -317,7 +317,7 @@ impl WebViewDelegate for Delegate {
     fn notify_worker_runtime_released(&self, _: WebView) {
         // Servo already delivers this callback on the UI thread. Coalesce in
         // the normal command drain instead of sending another native wakeup.
-        self.control.borrow_mut().worker_reclaim_pending = true;
+        self.control.borrow_mut().reclaim_pending = true;
         self.telemetry.emit(serde_json::json!({
             "stage": "worker-runtime-released", "windowId": self.id
         }));
@@ -718,6 +718,7 @@ fn scale(window: &Window) -> Scale<f32, servo::DeviceIndependentPixel, servo::De
 fn window_info(id: u64, window: &Window) -> serde_json::Value {
     serde_json::json!({ "id": id, "state": "ready", "title": window.title(),
         "width": window.inner_size().width, "height": window.inner_size().height,
+        "memoryRelease": cfg!(all(target_os = "linux", target_env = "gnu")),
         "scaleFactor": window.scale_factor(), "focused": window.has_focus(),
         "maximized": window.is_maximized(), "fullscreen": window.fullscreen().is_some(),
         "resizable": window.is_resizable(), "decorations":window.is_decorated(),
@@ -874,7 +875,7 @@ impl App {
         }
     }
     fn commands(&mut self, event_loop: &ActiveEventLoop) {
-        let reclaim = std::mem::take(&mut self.control.borrow_mut().worker_reclaim_pending);
+        let reclaim = std::mem::take(&mut self.control.borrow_mut().reclaim_pending);
         if reclaim && !self.running.is_empty() {
             self.reclaimer.schedule();
         }
@@ -1149,7 +1150,9 @@ impl ApplicationHandler<Wake> for App {
                         .and_then(|value| value.parse::<i64>().ok())
                         .filter(|count| (1..=16).contains(count))
                         .unwrap_or(3),
-                    ..servo::Preferences::default()
+                    ..crate::memory::heap_preferences(
+                        std::env::var("WEBER_COMPACT_HEAP").as_deref() == Ok("1"),
+                    )
                 })
                 .event_loop_waker(Box::new(waker.clone()))
                 .protocol_registry({

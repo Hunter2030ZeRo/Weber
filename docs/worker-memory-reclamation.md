@@ -13,6 +13,26 @@ exiting. Both sides of this comparison include that fix. Only the existing
 The UI fixture, TypeScript services, model text, native input and executable are
 identical. There is no application-specific Monaco branch in the runtime.
 
+## App hints for document-heavy windows
+
+On Linux with glibc, the native window `info` reply advertises
+`memoryRelease: true`. After dropping a substantial working set, an authorized
+caller can send `{ "op": "memory.release" }` through the existing native channel
+for its own window. The hint joins the coalesced background queue used by
+Worker teardown. A successful reply acknowledges the hint. It cannot guarantee
+a reduction in RSS. Avoid per-frame and per-keystroke requests.
+`WEBER_RECLAIM=0` disables this queue as well.
+
+The separate opt-in environment setting `WEBER_COMPACT_HEAP=1` changes
+SpiderMonkey collection scheduling at startup. The zone and malloc threshold
+bases are 12 and 16 MiB. Low-frequency growth is 120%, with high-frequency
+growth between 120% and 150%. The zone floor is set by the ordered Servo patch
+`servo-compact-heap.patch`. The other parameters use existing Servo preferences.
+This leaves the maximum heap size, rooting, incremental mode and compaction
+mode unchanged. Earlier collection can add pauses. Compare against
+`WEBER_COMPACT_HEAP=0` under your workload. The measurements below predate
+these application hints.
+
 ## Controlled attribution before changing the runtime
 
 The old runtime's allocator reporter showed reserved space rising while its

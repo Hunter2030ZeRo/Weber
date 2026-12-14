@@ -1,0 +1,17 @@
+diff --git a/components/script/runtime/script_runtime.rs b/components/script/runtime/script_runtime.rs
+index 179485c4a..b085dfc81 100644
+--- a/components/script/runtime/script_runtime.rs
++++ b/components/script/runtime/script_runtime.rs
+@@ -845,6 +845,12 @@ impl Runtime {
+             if let Some(val) = in_range(pref!(js_mem_gc_empty_chunk_count_min), 0, 10_000) {
+                 JS_SetGCParameter(cx, JSGCParamKey::JSGC_MIN_EMPTY_CHUNK_COUNT, val as u32);
+             }
++            // Small desktop documents can retain substantial native DOM allocations
++            // before the default zone threshold (27 MiB before growth) is reached.
++            // Lower the scheduling floor only, never cap live objects or force a GC.
++            if std::env::var("WEBER_COMPACT_HEAP").as_deref() == Ok("1") {
++                JS_SetGCParameter(cx, JSGCParamKey::JSGC_ALLOCATION_THRESHOLD, 12);
++            }
+             if let Some(val) = in_range(pref!(js_mem_gc_malloc_threshold_base_mb), 0, 10_000) {
+                 JS_SetGCParameter(cx, JSGCParamKey::JSGC_MALLOC_THRESHOLD_BASE, val as u32);
+             }
